@@ -55,6 +55,7 @@ export const UsersTab = ({ namespace, instanceName }: UsersTabProps) => {
     rolesRequired,
     databasesSupported,
     bucketsSupported,
+    externalCredentialsSupported,
   } = data;
   const terms = termsFor(credentialKind);
   return (
@@ -92,6 +93,7 @@ export const UsersTab = ({ namespace, instanceName }: UsersTabProps) => {
           target={target}
           roles={roles}
           rolesRequired={rolesRequired !== false}
+          externalCredentialsSupported={externalCredentialsSupported}
           databases={databasesSupported ? grantableDatabases(databases.data?.databases ?? []) : undefined}
           buckets={bucketsSupported ? (buckets.data?.buckets ?? []).map((bucket) => bucket.name) : undefined}
           dialog={dialog}

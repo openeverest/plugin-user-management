@@ -45,6 +45,8 @@ export interface UsersResponse {
   databasesSupported?: boolean;
   // True when bucket-scoped roles are granted on buckets listed by the engine.
   bucketsSupported?: boolean;
+  // False for engines whose credential format cannot safely use passwordSecretRef.
+  externalCredentialsSupported?: boolean;
 }
 
 export interface Credentials {
@@ -61,6 +63,10 @@ export interface Credentials {
 export interface NewUser {
   username: string;
   password?: string;
+  passwordSecretRef?: {
+    name: string;
+    key?: string;
+  };
   roles: RoleGrant[];
 }
 
