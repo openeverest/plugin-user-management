@@ -11,12 +11,14 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 
 	"github.com/openeverest/plugin-user-management/backend/internal/engine"
 )
@@ -398,6 +400,47 @@ func TestListUsersNotReady(t *testing.T) {
 		if _, err := te.ListUsers(context.Background(), target); !errors.Is(err, engine.ErrNotReady) {
 			t.Errorf("%s: err = %v, want ErrNotReady", name, err)
 		}
+	}
+}
+
+func TestReadACLSecretNames(t *testing.T) {
+	oldFile := aclFile("user old on #x ~* +@read")
+	newFile := aclFile("user new on #x ~* +@read")
+	for _, tc := range []struct {
+		name    string
+		secrets []runtime.Object
+		want    string
+	}{
+		{"legacy operator", []runtime.Object{secret("internal-vk-acl", map[string]string{aclFileKey: oldFile})}, "old"},
+		{"new operator", []runtime.Object{secret("valkey-vk-acl", map[string]string{aclFileKey: newFile})}, "new"},
+		{"migration prefers new", []runtime.Object{
+			secret("internal-vk-acl", map[string]string{aclFileKey: oldFile}),
+			secret("valkey-vk-acl", map[string]string{aclFileKey: newFile}),
+		}, "new"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := newTestEngine([]runtime.Object{valkeyCluster(), valkeyNode("n0", true, "rev1")}, tc.secrets...)
+			state, err := te.readACL(context.Background(), target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := state.entries[tc.want]; !ok {
+				t.Fatalf("entries = %v, want %s", state.entries, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadACLDoesNotHideSecretAccessErrors(t *testing.T) {
+	te := newTestEngine([]runtime.Object{valkeyCluster(), valkeyNode("n0", true, "rev1")}, aclSecret(aclFile()))
+	te.kube.(*kubefake.Clientset).PrependReactor("get", "secrets", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if action.(ktesting.GetAction).GetName() == "valkey-vk-acl" {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "valkey-vk-acl", errors.New("denied"))
+		}
+		return false, nil, nil
+	})
+	if _, err := te.readACL(context.Background(), target); !apierrors.IsForbidden(err) {
+		t.Fatalf("readACL error = %v, want forbidden", err)
 	}
 }
 

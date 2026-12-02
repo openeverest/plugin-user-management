@@ -21,9 +21,10 @@ var (
 const (
 	// The operator renders every user of a cluster into this Secret's
 	// aclfile, which each node loads with ACL LOAD.
-	internalACLSecretPrefix = "internal-"
-	internalACLSecretSuffix = "-acl"
-	aclFileKey              = "users.acl"
+	aclSecretPrefix       = "valkey-"
+	legacyACLSecretPrefix = "internal-"
+	aclSecretSuffix       = "-acl"
+	aclFileKey            = "users.acl"
 	// aclRevisionUser is the operator's disabled bookkeeping user whose only
 	// password hash is the revision of the aclfile; each ValkeyNode reports
 	// the revision it loaded in status.appliedACLRevision.
@@ -104,8 +105,12 @@ func (e *Engine) readACL(ctx context.Context, target engine.Target) (aclState, e
 		}
 	}
 
-	name := internalACLSecretPrefix + target.Instance + internalACLSecretSuffix
+	name := aclSecretPrefix + target.Instance + aclSecretSuffix
 	secret, err := e.kube.CoreV1().Secrets(target.Namespace).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		name = legacyACLSecretPrefix + target.Instance + aclSecretSuffix
+		secret, err = e.kube.CoreV1().Secrets(target.Namespace).Get(ctx, name, metav1.GetOptions{})
+	}
 	if apierrors.IsNotFound(err) {
 		return aclState{}, fmt.Errorf("%w: the operator hasn't rendered the ACL yet", engine.ErrNotReady)
 	}
