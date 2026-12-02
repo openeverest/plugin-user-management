@@ -549,7 +549,8 @@ plugin manages users and InstanceDatabases in SQL:
   `plugin-user-management`. The list is keyed by name and the provider only
   applies its `default` user, so they don't conflict. The password is
   referenced from the user's Secret; the operator hashes it into the ACL
-  file it renders (Secret `internal-<instance>-acl`) and every Valkey node
+  file it renders (Secret `valkey-<instance>-acl`, or
+  `internal-<instance>-acl` before operator v0.10) and every Valkey node
   loads that file with `ACL LOAD`, so users removed from the list are
   deleted.
 - The operator only watches its own Secrets, so the plugin also sets the
