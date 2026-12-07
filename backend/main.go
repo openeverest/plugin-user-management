@@ -37,6 +37,7 @@ import (
 	"github.com/openeverest/plugin-user-management/backend/internal/engine"
 	"github.com/openeverest/plugin-user-management/backend/internal/engine/clickhouse"
 	"github.com/openeverest/plugin-user-management/backend/internal/engine/cnpg"
+	"github.com/openeverest/plugin-user-management/backend/internal/engine/duckdb"
 	"github.com/openeverest/plugin-user-management/backend/internal/engine/kserve"
 	"github.com/openeverest/plugin-user-management/backend/internal/engine/mariadb"
 	"github.com/openeverest/plugin-user-management/backend/internal/engine/mongodb"
@@ -217,6 +218,8 @@ func main() {
 		seaweed.ProviderName:         seaweed.New(kube, dyn),
 		clickhouse.ProviderName:      clickHouse,
 		clickhouse.ChartProviderName: clickHouse,
+		duckdb.ProviderName:          duckdb.New(kube),
+		duckdb.LegacyProviderName:    duckdb.New(kube),
 	}
 
 	mgr, err := newManager(cfg)
