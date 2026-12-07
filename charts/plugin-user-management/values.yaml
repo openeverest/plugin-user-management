@@ -38,6 +38,8 @@ plugin:
         - mariadb
         - percona-xtradb-cluster
         - valkey
+        - ducklake
+        - provider-ducklake
 
 # PostgreSQL options of databases (InstanceDatabase spec.postgresql).
 postgresql:

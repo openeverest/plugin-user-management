@@ -27,6 +27,17 @@ Supported providers:
 | `mariadb` | MariaDB, through mariadb-operator `User`, `Grant` and `Database` resources |
 | `percona-xtradb-cluster` | Percona XtraDB Cluster 5.7, 8.0 and 8.4 (Percona Operator for MySQL based on PXC), through SQL as `root` |
 | `valkey` | Valkey (valkey-operator 0.9+), through the `ValkeyCluster`'s `spec.acl.users` |
+| `provider-ducklake` / `ducklake` | DuckDB endpoint grants consumed by `plugin-duckdb`; users and group names map to OpenEverest JWT subjects/groups |
+
+### DuckDB endpoint identities
+
+DuckLake `InstanceUser` objects declare endpoint access rather than PostgreSQL
+catalog users. A username may match a caller's OpenEverest username/subject or
+an SSO group. The `read`, `readWrite`, and `admin` roles are written as a
+plugin-managed access-grant Secret in the Instance namespace. `plugin-duckdb`
+reads only those grant references and never receives DuckLake catalog or object
+credentials. Generated credentials are scoped API keys for future direct-client
+support; browser requests continue to use the host-validated OpenEverest JWT.
 
 ## InstanceUser
 
