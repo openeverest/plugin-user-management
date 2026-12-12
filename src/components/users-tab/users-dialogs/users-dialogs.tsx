@@ -18,6 +18,7 @@ interface UsersDialogsProps {
   target: InstanceTarget;
   roles: Role[];
   rolesRequired?: boolean;
+  externalCredentialsSupported?: boolean;
   // The databases database-scoped roles can be granted on, when managed.
   databases?: string[];
   // The buckets bucket-scoped roles can be granted on.
@@ -35,6 +36,7 @@ export const UsersDialogs = ({
   target,
   roles,
   rolesRequired,
+  externalCredentialsSupported,
   databases,
   buckets,
   dialog,
@@ -69,6 +71,7 @@ export const UsersDialogs = ({
           mode="create"
           roles={roles}
           rolesRequired={rolesRequired}
+          externalCredentialsSupported={externalCredentialsSupported}
           databases={databases}
           buckets={buckets}
           isSubmitting={createUser.isPending}
@@ -77,7 +80,9 @@ export const UsersDialogs = ({
           onSubmit={(user) =>
             createUser.mutate(user, {
               onSuccess: (credentials) => {
-                setShown({ title: terms.createdTitle(credentials.username), credentials });
+                if (!user.passwordSecretRef) {
+                  setShown({ title: terms.createdTitle(credentials.username), credentials });
+                }
                 close();
               },
             })
