@@ -663,6 +663,10 @@ format described in provider-kserve's
   effect on the Gateway within seconds. A key Secret deleted by hand is
   recreated. A missing or unusable `passwordSecretRef` removes the key Secret,
   and the user stays `Pending` with the reason.
+- Rotation is immediate and keeps one active key Secret per consumer. To
+  overlap two credentials during a client rollout, create a second consumer,
+  migrate to it, then delete the original one. The plugin does not maintain
+  old/new key generations behind one `InstanceUser`.
 - The one role is `invoke`. Usernames are label values: at most 63 letters,
   digits, `-`, `_` or `.`, starting and ending with a letter or digit.
 - The credentials Secret also holds `uri`, the Gateway's OpenAI base URL, and
@@ -672,6 +676,10 @@ format described in provider-kserve's
 - The model's own key from its connection details is listed as a system user
   named after the Instance. Keys other tools wrote for the model are listed as
   not managed.
+- Deleting a consumer removes only its plugin-managed key. The M4 uninstall
+  contract keeps the model and provider-owned key serving while revoking plugin
+  grants. See [the KServe consumer-grant
+  contract](docs/adr/0001-kserve-consumer-grants.md).
 - Until the model is exposed through the AI Gateway with API keys on, users
   stay `Pending`.
 - Token quotas (`tokenLimitPerHour`) apply per key and model, and the Gateway's
