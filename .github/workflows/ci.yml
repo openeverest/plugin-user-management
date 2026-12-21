@@ -130,36 +130,147 @@ jobs:
                   openAPIV3Schema:
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
+          ---
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: instances.core.openeverest.io
+          spec:
+            group: core.openeverest.io
+            scope: Namespaced
+            names:
+              plural: instances
+              singular: instance
+              kind: Instance
+              listKind: InstanceList
+            versions:
+              - name: v1alpha1
+                served: true
+                storage: true
+                schema:
+                  openAPIV3Schema:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
           EOF
           kind load docker-image plugin-user-management:m4-kserve --name m4-plugin
           helm install plugin-user-management charts/plugin-user-management \
             --namespace everest-system --create-namespace \
             --set image.repository=plugin-user-management \
             --set image.tag=m4-kserve \
-            --set image.pullPolicy=Never
+            --set image.pullPolicy=Never \
+            --wait --timeout 5m
+
+      - name: Prove KServe consumer lifecycle
+        run: |
+          kubectl create namespace team-a
+          kubectl apply -f - <<'EOF'
+          apiVersion: core.openeverest.io/v1alpha1
+          kind: Instance
+          metadata:
+            name: qwen
+            namespace: team-a
+          spec:
+            providerRef:
+              name: provider-kserve
+          ---
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: qwen-conn
+            namespace: team-a
+          stringData:
+            type: kserve-ai-gateway
+            uri: https://llm.example.test/v1
+            model: qwen
+            password: provider-key
+          ---
+          apiVersion: plugin-user-management.plugins.openeverest.io/v1alpha1
+          kind: InstanceUser
+          metadata:
+            name: alice
+            namespace: team-a
+          spec:
+            instanceRef:
+              name: qwen
+            username: alice
+            roles:
+              - role: invoke
+          EOF
+
+          for _ in $(seq 1 60); do
+            key=$(kubectl -n team-a get secret \
+              -l 'openeverest.io/ai-gateway-key=true,app.kubernetes.io/managed-by=plugin-user-management' \
+              -o name | head -1)
+            [ -n "$key" ] && break
+            sleep 2
+          done
+          test -n "$key"
+          key_name=${key#secret/}
+          key_id=$(kubectl -n team-a get "$key" \
+            -o go-template='{{ index .metadata.annotations "openeverest.io/ai-gateway-key-id" }}')
+          test -n "$key_id"
+          test "$(kubectl -n team-a get "$key" \
+            -o go-template='{{ index .metadata.annotations "openeverest.io/ai-gateway-key-state" }}')" = active
+          original=$(kubectl -n team-a get "$key" -o jsonpath='{.data.api_key}')
+          test -n "$original"
+
+          rotated=$(printf '%s' 'oe_sk_alice_rotated_key_value_654321' | base64 -w0)
+          kubectl -n team-a patch secret alice-credentials --type=merge \
+            -p "{\"data\":{\"password\":\"$rotated\"}}"
+          for _ in $(seq 1 60); do
+            value=$(kubectl -n team-a get secret "$key_name" -o jsonpath='{.data.api_key}')
+            [ "$value" = "$rotated" ] && break
+            sleep 2
+          done
+          test "$value" = "$rotated"
+          test "$value" != "$original"
+          test "$(kubectl -n team-a get secret "$key_name" \
+            -o go-template='{{ index .metadata.annotations "openeverest.io/ai-gateway-key-id" }}')" = "$key_id"
+
+          kubectl -n team-a delete instanceuser alice --wait --timeout=2m
+          test -z "$(kubectl -n team-a get secret "$key_name" --ignore-not-found)"
 
       - name: Prove KServe uninstall boundary
         run: |
-          kubectl create namespace team-a
-          kubectl -n team-a create secret generic qwen-api-key-alice \
-            --from-literal=api_key=plugin-key \
-            --dry-run=client -o yaml |
-            kubectl apply -f -
-          kubectl -n team-a label secret qwen-api-key-alice \
-            openeverest.io/ai-gateway-key=true \
-            app.kubernetes.io/managed-by=plugin-user-management
-          kubectl -n team-a create secret generic qwen-ai-gateway-key \
-            --from-literal=api_key=provider-key \
-            --dry-run=client -o yaml |
-            kubectl apply -f -
-          kubectl -n team-a label secret qwen-ai-gateway-key \
-            openeverest.io/ai-gateway-key=true \
-            app.kubernetes.io/managed-by=provider-kserve
+          kubectl apply -f - <<'EOF'
+          apiVersion: plugin-user-management.plugins.openeverest.io/v1alpha1
+          kind: InstanceUser
+          metadata:
+            name: bob
+            namespace: team-a
+          spec:
+            instanceRef:
+              name: qwen
+            username: bob
+            roles:
+              - role: invoke
+          ---
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: qwen-ai-gateway-key
+            namespace: team-a
+            labels:
+              openeverest.io/ai-gateway-key: "true"
+              app.kubernetes.io/managed-by: provider-kserve
+          stringData:
+            api_key: provider-key
+          EOF
+          for _ in $(seq 1 60); do
+            count=$(kubectl -n team-a get secret \
+              -l 'openeverest.io/ai-gateway-key=true,app.kubernetes.io/managed-by=plugin-user-management' \
+              -o name | wc -l)
+            [ "$count" -ge 1 ] && break
+            sleep 2
+          done
+          test "$count" -ge 1
 
           helm uninstall plugin-user-management --namespace everest-system \
             --wait --timeout 5m
 
-          test -z "$(kubectl -n team-a get secret qwen-api-key-alice --ignore-not-found)"
+          test -z "$(kubectl -n team-a get secret \
+            -l 'openeverest.io/ai-gateway-key=true,app.kubernetes.io/managed-by=plugin-user-management' \
+            -o name)"
           kubectl -n team-a get secret qwen-ai-gateway-key
 
       - name: Delete cluster
