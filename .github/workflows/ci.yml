@@ -72,3 +72,96 @@ jobs:
           version: "3.14.0"
 
       - run: helm lint charts/plugin-user-management/
+
+  kserve-uninstall:
+    name: KServe uninstall
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: "3.14.0"
+
+      - run: |
+          go install sigs.k8s.io/kind@v0.29.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build plugin image
+        run: |
+          npm ci
+          npm run build
+          docker build -t plugin-user-management:m4-kserve .
+
+      - name: Create cluster
+        run: kind create cluster --name m4-plugin --wait 2m
+
+      - name: Install plugin chart
+        run: |
+          kubectl apply -f - <<'EOF'
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: plugins.extensions.openeverest.io
+          spec:
+            group: extensions.openeverest.io
+            scope: Cluster
+            names:
+              plural: plugins
+              singular: plugin
+              kind: Plugin
+              listKind: PluginList
+            versions:
+              - name: v1alpha1
+                served: true
+                storage: true
+                schema:
+                  openAPIV3Schema:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+          EOF
+          kind load docker-image plugin-user-management:m4-kserve --name m4-plugin
+          helm install plugin-user-management charts/plugin-user-management \
+            --namespace everest-system --create-namespace \
+            --set image.repository=plugin-user-management \
+            --set image.tag=m4-kserve \
+            --set image.pullPolicy=Never
+
+      - name: Prove KServe uninstall boundary
+        run: |
+          kubectl create namespace team-a
+          kubectl -n team-a create secret generic qwen-api-key-alice \
+            --from-literal=api_key=plugin-key \
+            --dry-run=client -o yaml |
+            kubectl apply -f -
+          kubectl -n team-a label secret qwen-api-key-alice \
+            openeverest.io/ai-gateway-key=true \
+            app.kubernetes.io/managed-by=plugin-user-management
+          kubectl -n team-a create secret generic qwen-ai-gateway-key \
+            --from-literal=api_key=provider-key \
+            --dry-run=client -o yaml |
+            kubectl apply -f -
+          kubectl -n team-a label secret qwen-ai-gateway-key \
+            openeverest.io/ai-gateway-key=true \
+            app.kubernetes.io/managed-by=provider-kserve
+
+          helm uninstall plugin-user-management --namespace everest-system \
+            --wait --timeout 5m
+
+          test -z "$(kubectl -n team-a get secret qwen-api-key-alice --ignore-not-found)"
+          kubectl -n team-a get secret qwen-ai-gateway-key
+
+      - name: Delete cluster
+        if: always()
+        run: kind delete cluster --name m4-plugin
