@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -39,17 +40,20 @@ const RoleInvoke = "invoke"
 // The key Secret format provider-kserve's gateway auth renderer reads; see its
 // docs/proposals/ai-gateway-api-keys.md, section 6.1.
 const (
-	keyLabel         = "openeverest.io/ai-gateway-key"
-	ownerKindLabel   = "openeverest.io/ai-gateway-key-owner-kind"
-	ownerNameLabel   = "openeverest.io/ai-gateway-key-owner-name"
-	managedByLabel   = "app.kubernetes.io/managed-by"
-	keyIDAnnotation  = "openeverest.io/ai-gateway-key-id"
-	modelsAnnotation = "openeverest.io/ai-gateway-models"
-	keyDataKey       = "api_key"
+	keyLabel               = "openeverest.io/ai-gateway-key"
+	ownerKindLabel         = "openeverest.io/ai-gateway-key-owner-kind"
+	ownerNameLabel         = "openeverest.io/ai-gateway-key-owner-name"
+	managedByLabel         = "app.kubernetes.io/managed-by"
+	keyIDAnnotation        = "openeverest.io/ai-gateway-key-id"
+	keyStateAnnotation     = "openeverest.io/ai-gateway-key-state"
+	keyExpiresAtAnnotation = "openeverest.io/ai-gateway-key-expires-at"
+	modelsAnnotation       = "openeverest.io/ai-gateway-models"
+	keyDataKey             = "api_key"
 
 	ownerKindInstance = "instance"
 	ownerKindUser     = "user"
 	managedBy         = "plugin-user-management"
+	keyStateActive    = "active"
 
 	// instanceLabel is the controller's InstanceLabel: changes to labeled
 	// Secrets requeue the instance, so a deleted key Secret is recreated.
@@ -316,6 +320,8 @@ func (e *Engine) writeKeySecret(ctx context.Context, target engine.Target, owner
 		desired.Annotations[keyIDAnnotation] = id
 	}
 	desired.Annotations[modelsAnnotation] = modelRef(target)
+	desired.Annotations[keyStateAnnotation] = keyStateActive
+	delete(desired.Annotations, keyExpiresAtAnnotation)
 	desired.Data = map[string][]byte{keyDataKey: []byte(key)}
 	desired.OwnerReferences = []metav1.OwnerReference{owner}
 
@@ -374,8 +380,9 @@ func (e *Engine) ListUsers(ctx context.Context, target engine.Target) ([]engine.
 	}
 	ref := modelRef(target)
 	users := []engine.User{}
+	now := time.Now()
 	for _, s := range list.Items {
-		if !allowsModel(s.Annotations[modelsAnnotation], ref) {
+		if !keyIsActive(&s, now) || !allowsModel(s.Annotations[modelsAnnotation], ref) {
 			continue
 		}
 		kind, owner := s.Labels[ownerKindLabel], s.Labels[ownerNameLabel]
@@ -389,6 +396,19 @@ func (e *Engine) ListUsers(ctx context.Context, target engine.Target) ([]engine.
 		}
 	}
 	return users, nil
+}
+
+func keyIsActive(secret *corev1.Secret, now time.Time) bool {
+	state := secret.Annotations[keyStateAnnotation]
+	if state != "" && state != keyStateActive {
+		return false
+	}
+	rawExpiry := secret.Annotations[keyExpiresAtAnnotation]
+	if rawExpiry == "" {
+		return true
+	}
+	expiresAt, err := time.Parse(time.RFC3339, rawExpiry)
+	return err == nil && expiresAt.After(now)
 }
 
 func allowsModel(annotation, ref string) bool {

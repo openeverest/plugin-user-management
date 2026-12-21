@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -179,7 +180,9 @@ func TestSyncUsers(t *testing.T) {
 		}
 	}
 	id := s.Annotations[keyIDAnnotation]
-	if s.Annotations[modelsAnnotation] != "ns/qwen" || !validKeyID.MatchString(id) {
+	if s.Annotations[modelsAnnotation] != "ns/qwen" ||
+		s.Annotations[keyStateAnnotation] != keyStateActive ||
+		!validKeyID.MatchString(id) {
 		t.Fatalf("annotations = %v", s.Annotations)
 	}
 	if len(s.OwnerReferences) != 1 || s.OwnerReferences[0].UID != "instance-uid" || s.OwnerReferences[0].Kind != "Instance" {
@@ -212,6 +215,25 @@ func TestSyncUsers(t *testing.T) {
 		}
 		if s.Annotations[keyIDAnnotation] != id {
 			t.Fatalf("key id changed on rotation: %q, want %q", s.Annotations[keyIDAnnotation], id)
+		}
+	})
+
+	t.Run("reconcile restores the active lifecycle", func(t *testing.T) {
+		tampered := getSecret(t, kube, name)
+		tampered.Annotations[keyStateAnnotation] = "revoked"
+		tampered.Annotations[keyExpiresAtAnnotation] = time.Now().Add(time.Hour).Format(time.RFC3339)
+		if _, err := kube.CoreV1().Secrets("ns").Update(ctx, tampered, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.SyncUsers(ctx, target, []engine.DesiredUser{alice}); err != nil {
+			t.Fatalf("SyncUsers: %v", err)
+		}
+		restored := getSecret(t, kube, name)
+		if restored.Annotations[keyStateAnnotation] != keyStateActive {
+			t.Fatalf("key state = %q, want active", restored.Annotations[keyStateAnnotation])
+		}
+		if _, found := restored.Annotations[keyExpiresAtAnnotation]; found {
+			t.Fatalf("plugin-owned key retained expiry: %v", restored.Annotations)
 		}
 	})
 
@@ -254,6 +276,12 @@ func TestListUsersAndDrop(t *testing.T) {
 	ctx := context.Background()
 	mine := keySecret(keySecretName(target, "alice"), ownerKindUser, "alice", "ns/qwen")
 	mine.Labels[managedByLabel] = managedBy
+	revoked := keySecret("revoked", ownerKindUser, "revoked", "ns/qwen")
+	revoked.Annotations[keyStateAnnotation] = "revoked"
+	expired := keySecret("expired", ownerKindUser, "expired", "ns/qwen")
+	expired.Annotations[keyExpiresAtAnnotation] = time.Now().Add(-time.Minute).Format(time.RFC3339)
+	invalidExpiry := keySecret("invalid-expiry", ownerKindUser, "invalid-expiry", "ns/qwen")
+	invalidExpiry.Annotations[keyExpiresAtAnnotation] = "tomorrow"
 	e, kube := newEngine(
 		gatewayConn(),
 		keySecret("qwen-ai-gateway-key", ownerKindInstance, "qwen", "ns/qwen"),
@@ -261,6 +289,9 @@ func TestListUsersAndDrop(t *testing.T) {
 		keySecret("handmade", "app", "batch-job", "ns/llama,ns/qwen"),
 		keySecret("other-model", ownerKindUser, "carol", "ns/llama"),
 		keySecret("no-owner", "", "", "ns/qwen"),
+		revoked,
+		expired,
+		invalidExpiry,
 	)
 
 	users, err := e.ListUsers(ctx, target)
