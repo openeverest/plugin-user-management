@@ -256,20 +256,22 @@ jobs:
             api_key: provider-key
           EOF
           for _ in $(seq 1 60); do
-            count=$(kubectl -n team-a get secret \
+            plugin_key=$(kubectl -n team-a get secret \
               -l 'openeverest.io/ai-gateway-key=true,app.kubernetes.io/managed-by=plugin-user-management' \
-              -o name | wc -l)
-            [ "$count" -ge 1 ] && break
+              -o name | head -1)
+            [ -n "$plugin_key" ] && break
             sleep 2
           done
-          test "$count" -ge 1
+          test -n "$plugin_key"
+          plugin_key_value=$(kubectl -n team-a get "$plugin_key" -o jsonpath='{.data.api_key}')
 
           helm uninstall plugin-user-management --namespace everest-system \
             --wait --timeout 5m
 
-          test -z "$(kubectl -n team-a get secret \
-            -l 'openeverest.io/ai-gateway-key=true,app.kubernetes.io/managed-by=plugin-user-management' \
-            -o name)"
+          kubectl -n team-a get "$plugin_key"
+          test "$(kubectl -n team-a get "$plugin_key" -o jsonpath='{.data.api_key}')" = "$plugin_key_value"
+          kubectl -n team-a get instanceuser bob
+          kubectl -n team-a get secret bob-credentials
           kubectl -n team-a get secret qwen-ai-gateway-key
 
       - name: Delete cluster
