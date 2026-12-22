@@ -18,6 +18,9 @@ const SUPPORTED_PROVIDERS = [
   'mariadb',
   'percona-xtradb-cluster',
   'valkey',
+  'provider-seaweedfs',
+  'ducklake',
+  'provider-ducklake',
 ];
 
 const register: PluginRegisterFn = (api) => {
