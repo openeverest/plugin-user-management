@@ -19,8 +19,10 @@ spec:
     bundlePath: {{ .Values.plugin.bundlePath | quote }}
     extensionPoints:
       {{- toYaml .Values.plugin.extensionPoints | nindent 6 }}
-  permissions:
-    - verb: read
-      resource: database-clusters
-    - verb: read-connection
-      resource: database-clusters
+  access:
+    delegated:
+      permissions:
+        - verb: read
+          resource: instances
+        - verb: read-connection
+          resource: instances
