@@ -136,10 +136,14 @@ Plugin key Secrets are classified by
 `app.kubernetes.io/managed-by=plugin-user-management`. Foreign Secrets are
 listed for visibility but are never adopted, updated, or deleted.
 
-On chart uninstall, the plugin removes or revokes only those classified key
-Secrets. The provider's legacy model key, provider routes, `Instance` resources,
-and third-party key Secrets remain unchanged, so the model keeps serving after
-the plugin is removed.
+Chart uninstall does not mutate any key Secret or consumer record. Provider
+legacy keys, plugin-created keys, third-party keys, `InstanceUser` records,
+credentials Secrets, routes, and Instances remain unchanged. Existing clients
+keep their authorization, and a later reinstall resumes the same reconciliation
+from those records.
+
+Revocation is explicit: delete the `InstanceUser` through the plugin API or
+Kubernetes. Uninstalling the controller is not a revoke operation.
 
 ### Permissions and UI
 
@@ -162,6 +166,7 @@ contract.
   plugin-specific lifecycle API.
 - No raw key value is written to status, logs, or Kubernetes Events.
 - The plugin remains optional and never enters the model request path.
+- Uninstall changes the management plane only and preserves data-plane access.
 
 ## Rejected alternatives
 
@@ -170,6 +175,7 @@ contract.
 - **One `InstanceUser` owning several key generations:** adds hidden state,
   naming rules, cleanup, status, and partial-failure cases for a rare need.
 - **Provider-owned migration of plugin records:** would blur which component
-  owns consumer deletion and uninstall.
-- **Keeping plugin keys after uninstall:** leaves revoked access expectations
-  ambiguous and creates credentials with no controller managing their owner.
+  owns consumer deletion.
+- **Revoking plugin keys during uninstall:** silently changes access for
+  working consumers and conflates controller removal with an authorization
+  decision.

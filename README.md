@@ -676,9 +676,9 @@ format described in provider-kserve's
 - The model's own key from its connection details is listed as a system user
   named after the Instance. Keys other tools wrote for the model are listed as
   not managed.
-- Deleting a consumer removes only its plugin-managed key. The M4 uninstall
-  contract keeps the model and provider-owned key serving while revoking plugin
-  grants. See [the KServe consumer-grant
+- Deleting a consumer removes only its plugin-managed key. Uninstall leaves
+  consumer keys and records unchanged, so existing clients keep working. See
+  [the KServe consumer-grant
   contract](docs/adr/0001-kserve-consumer-grants.md).
 - Until the model is exposed through the AI Gateway with API keys on, users
   stay `Pending`.
