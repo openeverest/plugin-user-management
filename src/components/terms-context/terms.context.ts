@@ -53,20 +53,20 @@ export const PASSWORD_TERMS: Terms = {
 
 export const API_KEY_TERMS: Terms = {
   title: 'API keys',
-  subtitle: 'Applications and people that call this model, each with its own API key.',
+  subtitle: 'Applications and people that connect to this instance, each with its own API key.',
   createUser: 'Create API key',
   createTitle: 'Create API key',
   username: 'Name',
   noUsers:
-    "No API keys yet. Create one per application instead of sharing the model's key from its connection details.",
+    'No API keys yet. Create one for each application or person that connects to this instance.',
   databaseError: (reason) => `API keys can't be shown or applied right now: ${reason}`,
-  systemUserHint: "The model's own key, shown in its connection details; it cannot be changed here.",
+  systemUserHint: "The instance's own key, shown in its connection details; it cannot be changed here.",
   unmanagedUserHint: 'An API key Secret created outside OpenEverest.',
   secret: 'API key',
   customSecret: false,
   uri: 'Base URL',
   pendingUri:
-    'The base URL appears once the model is reachable through the AI Gateway; it is also kept in the Secret.',
+    "No base URL to show yet. See the instance's connection details; the key is also kept in the Secret.",
   resetPassword: 'Rotate API key',
   resetPasswordTitle: 'Rotate API key?',
   resetPasswordBody: (username) =>
