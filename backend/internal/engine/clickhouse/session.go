@@ -38,6 +38,7 @@ type session interface {
 	roleMembers(context.Context) (map[string]bool, error)
 	grants(context.Context) ([]databaseGrant, error)
 	databases(context.Context) ([]databaseRecord, error)
+	privileges(context.Context) (privilegeTree, error)
 	exec(context.Context, string) error
 	close() error
 }
@@ -162,6 +163,26 @@ func (s *driverSession) databases(ctx context.Context) ([]databaseRecord, error)
 		databases = append(databases, database)
 	}
 	return databases, rows.Err()
+}
+
+func (s *driverSession) privileges(ctx context.Context) (privilegeTree, error) {
+	rows, err := s.conn.Query(ctx,
+		"SELECT toString(privilege), ifNull(toString(level), ''), ifNull(toString(parent_group), '') "+
+			"FROM system.privileges ORDER BY 1")
+	if err != nil {
+		return privilegeTree{}, fmt.Errorf("list ClickHouse privileges: %w", err)
+	}
+	defer rows.Close()
+
+	var list []privilege
+	for rows.Next() {
+		var p privilege
+		if err := rows.Scan(&p.name, &p.level, &p.group); err != nil {
+			return privilegeTree{}, fmt.Errorf("scan ClickHouse privilege: %w", err)
+		}
+		list = append(list, p)
+	}
+	return newPrivilegeTree(list), rows.Err()
 }
 
 func (s *driverSession) exec(ctx context.Context, query string) error {

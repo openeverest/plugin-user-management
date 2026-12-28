@@ -248,6 +248,10 @@ status:
   `GRANT OPTION` on that database, while other users need an explicit scoped
   role. On replicated topologies, users, grants and database DDL are applied
   with `ON CLUSTER`; standalone installations apply them locally.
+  With `Retain`, the former owner and other users keep their access to the
+  database. Changing the owner or releasing with `Retain` needs ClickHouse
+  25.8 or later; on older versions the InstanceDatabase says so until the
+  instance is upgraded.
 - MariaDB database owners receive `ALL PRIVILEGES` with `GRANT OPTION`.
   User and database management is delegated to mariadb-operator; the plugin
   uses `root` only to read the accounts and schemas that actually exist.

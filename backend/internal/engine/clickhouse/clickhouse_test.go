@@ -23,6 +23,7 @@ type fakeSession struct {
 	grantsValue    []databaseGrant
 	databasesValue []databaseRecord
 	queries        []string
+	execErr        func(query string) error
 
 	active  atomic.Int32
 	overlap atomic.Bool
@@ -77,18 +78,38 @@ func (s *fakeSession) databases(context.Context) ([]databaseRecord, error) {
 	return slices.Clone(s.databasesValue), nil
 }
 
+func (s *fakeSession) privileges(context.Context) (privilegeTree, error) {
+	return testPrivileges, nil
+}
+
 func (s *fakeSession) exec(_ context.Context, query string) error {
 	done := s.enter()
 	defer done()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.queries = append(s.queries, query)
+	if s.execErr != nil {
+		return s.execErr(query)
+	}
 	return nil
 }
 
 func (s *fakeSession) close() error {
 	return nil
 }
+
+// A few of ClickHouse 26.8's privileges.
+var testPrivileges = newPrivilegeTree([]privilege{
+	{name: "ALL"},
+	{name: "SELECT", level: "COLUMN", group: "ALL"},
+	{name: "INSERT", level: "COLUMN", group: "ALL"},
+	{name: "ALTER", group: "ALL"},
+	{name: "ALTER TABLE", group: "ALTER"},
+	{name: "ALTER UPDATE", level: "COLUMN", group: "ALTER TABLE"},
+	{name: "ALTER DELETE", level: "TABLE", group: "ALTER TABLE"},
+	{name: "DROP TABLE", level: "TABLE", group: "ALL"},
+	{name: "CLUSTER", level: "GLOBAL", group: "ALL"},
+})
 
 func testEngine(s *fakeSession) *Engine {
 	return &Engine{
@@ -190,4 +211,52 @@ func TestConcurrentLockMapIsSafeForDifferentTargets(t *testing.T) {
 	for err := range errs {
 		require.True(t, err == nil || errors.Is(err, engine.ErrInvalid), err)
 	}
+}
+
+// ClickHouse keeps grants on databases that were dropped or retained.
+func TestListUsersIgnoresGrantsOnUnmanagedDatabases(t *testing.T) {
+	s := &fakeSession{
+		usersValue:     []databaseUser{{name: "app"}, {name: "external"}},
+		membersValue:   map[string]bool{"app": true},
+		databasesValue: []databaseRecord{{name: "orders", comment: managedDatabaseComment("owner")}, {name: "retained"}},
+		grantsValue: []databaseGrant{
+			{username: "app", accessType: "SELECT", database: "orders"},
+			{username: "app", accessType: "SELECT", database: "retained"},
+			{username: "app", accessType: "SELECT", database: "dropped"},
+			{username: "app", accessType: "SELECT", database: "system"},
+			{username: "external", accessType: "SELECT", database: "retained"},
+		},
+	}
+	users, err := testEngine(s).ListUsers(context.Background(), engine.Target{Namespace: "team-a", Instance: "events"})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []engine.RoleGrant{{Role: roleRead, Database: "orders"}, {Role: roleMonitor}}, users[0].Roles)
+	assert.Equal(t, []engine.RoleGrant{{Role: roleRead, Database: "retained"}}, users[1].Roles)
+}
+
+// ClickHouse can't tell a role from the full access the owner has anyway.
+func TestOwnerKeepsRoleOnOwnDatabase(t *testing.T) {
+	s := &fakeSession{
+		usersValue:     []databaseUser{{name: "app"}},
+		membersValue:   map[string]bool{"app": true},
+		databasesValue: []databaseRecord{{name: "orders", comment: managedDatabaseComment("app")}},
+	}
+	for _, p := range testPrivileges.database {
+		s.grantsValue = append(s.grantsValue, databaseGrant{username: "app", accessType: p, database: "orders", grantOption: true})
+	}
+	e, target := testEngine(s), engine.Target{Namespace: "team-a", Instance: "events"}
+	want := []engine.RoleGrant{{Role: roleReadWrite, Database: "orders"}}
+	require.NoError(t, e.SyncUsers(context.Background(), target, []engine.DesiredUser{{Username: "app", Roles: want}}))
+	users, err := e.ListUsers(context.Background(), target)
+	require.NoError(t, err)
+	assert.Equal(t, want, users[0].Roles)
+
+	s.grantsValue = s.grantsValue[:1]
+	users, err = e.ListUsers(context.Background(), target)
+	require.NoError(t, err)
+	assert.Empty(t, users[0].Roles, "not applied yet")
+
+	s.databasesValue[0].comment = managedDatabaseComment("other")
+	users, err = e.ListUsers(context.Background(), target)
+	require.NoError(t, err)
+	assert.NotEqual(t, want, users[0].Roles, "no longer the owner")
 }
