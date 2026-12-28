@@ -72,3 +72,57 @@ jobs:
           version: "3.14.0"
 
       - run: helm lint charts/plugin-user-management/
+
+  e2e:
+    name: Cluster test
+    # mongod 8.0.32 doesn't start on the kernel of ubuntu-latest (SERVER-131779).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    env:
+      K3D_VERSION: "5.8.3"
+      IMAGE: ghcr.io/openeverest/plugin-user-management:e2e
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: "3.14.0"
+
+      - name: Install k3d
+        run: |
+          base="https://github.com/k3d-io/k3d/releases/download/v${K3D_VERSION}"
+          curl -fsSLO "$base/k3d-linux-amd64"
+          curl -fsSL "$base/checksums.txt" | grep 'k3d-linux-amd64$' | sed 's|_dist/||' | sha256sum --check
+          sudo install k3d-linux-amd64 /usr/local/bin/k3d
+
+      - name: Build the image
+        run: |
+          npm ci
+          npm run build
+          docker build -t "$IMAGE" .
+
+      - name: Create the cluster
+        run: |
+          # Without it, pods can't reach Services whose pod is on the same node.
+          sudo modprobe br_netfilter
+          make k3d-cluster-up
+          k3d image import "$IMAGE" -c plugin-user-management-test
+
+      - name: Test
+        run: make test-e2e
+        env:
+          IMAGE_TAG: e2e
+
+      - name: Show the cluster on failure
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl -n everest-system logs deploy/plugin-user-management --tail=100
+          kubectl -n users-e2e get instances,pods,instanceusers,instancedatabases,events
+          kubectl -n users-e2e logs mongo-rs0-0 -c mongod --tail=20
+          kubectl -n everest-system logs deploy/provider-percona-server-mongodb-operator --tail=50
