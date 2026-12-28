@@ -139,6 +139,13 @@ type UserProblemReporter interface {
 	UserProblem(target Target, username string) string
 }
 
+// PasswordChecker is implemented by engines whose operator applies passwords
+// on its own schedule, so a user's roles can match before its password does.
+type PasswordChecker interface {
+	// CheckPassword reports whether the database accepts the user's password.
+	CheckPassword(ctx context.Context, target Target, username, password string) (bool, error)
+}
+
 // CredentialKind tells how users of an engine authenticate.
 type CredentialKind string
 

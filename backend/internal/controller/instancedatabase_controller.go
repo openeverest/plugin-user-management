@@ -247,12 +247,10 @@ func (r *DatabaseReconciler) syncDatabases(ctx context.Context, eng engine.Datab
 ) (ctrl.Result, error) {
 	dbs, err := eng.ListDatabases(ctx, target)
 	if err != nil {
-		if !errors.Is(err, engine.ErrNotReady) {
-			return ctrl.Result{}, err
-		}
+		message := problemMessage(ctx, err, "read the instance's databases")
 		for _, s := range states {
 			if s.phase == "" {
-				s.pending(err.Error())
+				s.pending(message)
 			}
 		}
 		// Deleted databases stay until the instance can be reached to release
@@ -263,9 +261,12 @@ func (r *DatabaseReconciler) syncDatabases(ctx context.Context, eng engine.Datab
 				return ctrl.Result{}, err
 			}
 			if !declared {
-				if err := removeFinalizer(ctx, r.Client, db, DatabaseFinalizer); err != nil {
-					return ctrl.Result{}, err
-				}
+				err = removeFinalizer(ctx, r.Client, db, DatabaseFinalizer)
+			} else {
+				err = r.writeStatus(ctx, databaseDeleting(db, message))
+			}
+			if err != nil {
+				return ctrl.Result{}, err
 			}
 		}
 		return ctrl.Result{RequeueAfter: pendingRequeue}, nil
@@ -336,10 +337,8 @@ func (r *DatabaseReconciler) syncDatabases(ctx context.Context, eng engine.Datab
 		switch {
 		case errors.Is(err, engine.ErrInvalid):
 			s.fail(err.Error())
-		case errors.Is(err, engine.ErrInProgress), errors.Is(err, engine.ErrNotReady):
-			s.pending(err.Error())
 		case err != nil:
-			return ctrl.Result{}, fmt.Errorf("sync database %q: %w", name, err)
+			s.pending(problemMessage(ctx, err, fmt.Sprintf("apply database %q", name)))
 		default:
 			s.available = true
 			if found, ok := existing[name]; ok && (found.Owner == "" || found.Owner == s.owner) {
@@ -358,17 +357,13 @@ func (r *DatabaseReconciler) syncDatabases(ctx context.Context, eng engine.Datab
 		}
 		if declared && !claimed[db.Spec.Name] {
 			drop := db.Spec.DeletionPolicy == v1alpha1.DeletionPolicyDelete
-			err := eng.ReleaseDatabase(ctx, target, db.Spec.Name, drop)
-			if errors.Is(err, engine.ErrInProgress) {
-				s := &databaseState{db: db, declared: true, owner: db.Status.Owner, phase: v1alpha1.PhaseDeleting, message: err.Error()}
-				if err := r.writeStatus(ctx, s); err != nil {
+			if err := eng.ReleaseDatabase(ctx, target, db.Spec.Name, drop); err != nil {
+				message := problemMessage(ctx, err, fmt.Sprintf("release database %q", db.Spec.Name))
+				if err := r.writeStatus(ctx, databaseDeleting(db, message)); err != nil {
 					return ctrl.Result{}, err
 				}
 				result.RequeueAfter = pendingRequeue
 				continue
-			}
-			if err != nil {
-				return ctrl.Result{}, fmt.Errorf("release database %q: %w", db.Spec.Name, err)
 			}
 			log.FromContext(ctx).Info("released database", "database", db.Spec.Name, "dropped", drop, "instanceDatabase", db.Name)
 		}
@@ -377,6 +372,13 @@ func (r *DatabaseReconciler) syncDatabases(ctx context.Context, eng engine.Datab
 		}
 	}
 	return result, nil
+}
+
+func databaseDeleting(db *v1alpha1.InstanceDatabase, message string) *databaseState {
+	return &databaseState{
+		db: db, declared: true, owner: db.Status.Owner, extensions: managedExtensions(db),
+		phase: v1alpha1.PhaseDeleting, message: message,
+	}
 }
 
 // declared reports whether the InstanceDatabase claimed its name. The cache

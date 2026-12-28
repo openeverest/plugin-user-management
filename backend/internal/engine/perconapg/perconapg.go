@@ -36,7 +36,7 @@ type Engine struct {
 	// extensions are those users may create in databases.
 	extensions pgext.Policy
 	// problems keeps why a user couldn't be applied in the last SyncUsers,
-	// by namespace/instance/username, for PendingReason.
+	// by namespace/instance/username, for UserProblem.
 	problems sync.Map
 }
 
@@ -111,7 +111,7 @@ func (e *Engine) SyncUsers(ctx context.Context, target engine.Target, users []en
 	for _, u := range users {
 		problem, err := e.declareUser(ctx, c, s, u)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("user %q: %w", u.Username, err))
+			errs = append(errs, &engine.UserError{Username: u.Username, Err: err})
 			continue
 		}
 		if problem != "" {
@@ -256,11 +256,16 @@ func (e *Engine) DropUser(ctx context.Context, target engine.Target, username st
 
 // PendingReason implements engine.PendingReasoner. Without a problem, the
 // role was just applied and shows up on the next reconcile.
-func (e *Engine) PendingReason(_ context.Context, target engine.Target, username string) string {
+func (e *Engine) PendingReason(context.Context, engine.Target, string) string {
+	return "applying the user in PostgreSQL"
+}
+
+// UserProblem implements engine.UserProblemReporter.
+func (e *Engine) UserProblem(target engine.Target, username string) string {
 	if v, ok := e.problems.Load(problemKey(target, username)); ok {
 		return v.(string)
 	}
-	return "applying the user in PostgreSQL"
+	return ""
 }
 
 // ConnectionURI implements engine.Engine. It connects through PgBouncer

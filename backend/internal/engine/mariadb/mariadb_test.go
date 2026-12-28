@@ -55,7 +55,7 @@ func newFakeEngine(objects []runtime.Object, dbSession session) *Engine {
 		kube:    kubefake.NewClientset(),
 		dyn:     dyn,
 		resolve: func(context.Context, engine.Target) (cluster, error) { return testCluster(), nil },
-		dial: func(context.Context, cluster) (session, error) {
+		dial: func(context.Context, cluster, string, string) (session, error) {
 			return dbSession, nil
 		},
 	}
@@ -293,5 +293,25 @@ func TestConnectionURIUsesMariaDBEndpointAndTLS(t *testing.T) {
 	want := "mysql://app%40example:p%40ss%2Fword@orders-db.team.svc.cluster.local:3306?tls=true"
 	if uri != want {
 		t.Fatalf("URI = %q, want %q", uri, want)
+	}
+}
+
+func TestSyncUsersContinuesPastInvalidUser(t *testing.T) {
+	e := newFakeEngine([]runtime.Object{}, &fakeSession{})
+	var applied []string
+	e.apply = func(_ context.Context, obj *unstructured.Unstructured) error {
+		applied = append(applied, obj.GetKind())
+		return nil
+	}
+	err := e.SyncUsers(context.Background(), testTarget, []engine.DesiredUser{
+		{Username: "bad", Roles: []engine.RoleGrant{{Role: "nope", Database: "shop"}}},
+		{Username: "good", Roles: []engine.RoleGrant{{Role: "read", Database: "shop"}}, Password: engine.SecretKeyRef{Name: "good", Key: "password"}, ManagedCredentials: true},
+	})
+	byUser, ok := engine.UserErrors(err)
+	if !ok || len(byUser) != 1 || byUser["bad"] == nil {
+		t.Fatalf("err = %v, want only one about user bad", err)
+	}
+	if len(applied) != 2 {
+		t.Errorf("applied = %v, want the valid user and its grant", applied)
 	}
 }

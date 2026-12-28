@@ -138,6 +138,27 @@ func (e *Engine) DropUser(ctx context.Context, target engine.Target, username st
 	return nil
 }
 
+// CheckPassword implements engine.PasswordChecker by logging in.
+func (e *Engine) CheckPassword(ctx context.Context, target engine.Target, username, password string) (bool, error) {
+	c, err := e.resolve(ctx, target)
+	if err != nil {
+		return false, err
+	}
+	c.adminUser, c.adminPass = username, password
+	s, err := e.dial(ctx, c)
+	if err != nil {
+		return false, err
+	}
+	defer s.close(ctx)
+	if err := s.ping(ctx); err != nil {
+		if errors.Is(err, errAuthentication) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 // ConnectionURI implements engine.Engine.
 func (e *Engine) ConnectionURI(ctx context.Context, target engine.Target, username, password string) (string, error) {
 	c, err := e.resolve(ctx, target)

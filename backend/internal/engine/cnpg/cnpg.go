@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/url"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -22,6 +23,11 @@ import (
 
 // ProviderName is the provider (Instance spec.providerRef.name) this engine serves.
 const ProviderName = "provider-cloudnative-pg"
+
+const (
+	pgerrInvalidPassword       = "28P01"
+	pgerrInsufficientPrivilege = "42501"
+)
 
 // Engine implements engine.Engine for CloudNativePG.
 type Engine struct {
@@ -74,7 +80,7 @@ func (e *Engine) SyncUsers(ctx context.Context, target engine.Target, users []en
 	var errs []error
 	for _, u := range users {
 		if err := e.declareUser(ctx, c, u); err != nil {
-			errs = append(errs, fmt.Errorf("user %q: %w", u.Username, err))
+			errs = append(errs, &engine.UserError{Username: u.Username, Err: err})
 		}
 	}
 	return errors.Join(errs...)
@@ -158,6 +164,30 @@ func (e *Engine) ListUsers(ctx context.Context, target engine.Target) ([]engine.
 // DropUser implements engine.Engine.
 func (e *Engine) DropUser(ctx context.Context, target engine.Target, username string) error {
 	return e.dropDatabaseRole(ctx, target, username)
+}
+
+// CheckPassword implements engine.PasswordChecker by logging in.
+func (e *Engine) CheckPassword(ctx context.Context, target engine.Target, username, password string) (bool, error) {
+	c, err := e.resolve(ctx, target)
+	if err != nil {
+		return false, err
+	}
+	s, err := e.dialAs(ctx, c, c.database, username, password)
+	var serverErr *pgconn.PgError
+	if errors.As(err, &serverErr) {
+		switch serverErr.Code {
+		case pgerrInvalidPassword:
+			return false, nil
+		case pgerrInsufficientPrivilege:
+			// Checked after the password: the user may not CONNECT to this database.
+			return true, nil
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	s.close(ctx)
+	return true, nil
 }
 
 // ConnectionURI implements engine.Engine. It connects to the primary,
