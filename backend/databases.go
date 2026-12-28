@@ -60,6 +60,8 @@ type databasesResponse struct {
 	// Supported tells whether the instance's engine manages databases.
 	Supported bool `json:"supported"`
 	CanManage bool `json:"canManage"`
+	// NotReady tells that nothing can be changed until the instance is ready.
+	NotReady bool `json:"notReady,omitempty"`
 	// ConnectChoice tells whether databases may let every user connect
 	// (connect: Public) or only those granted a role; false when the engine
 	// only ever does the latter.
@@ -214,7 +216,7 @@ func (s *server) handleListDatabases(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	resp := databasesResponse{Databases: []databaseView{}, CanManage: a.canManage}
+	resp := databasesResponse{Databases: []databaseView{}, CanManage: a.canManage, NotReady: a.notReady}
 	eng, err := databaseEngine(a)
 	if err != nil {
 		writeJSON(w, http.StatusOK, resp)

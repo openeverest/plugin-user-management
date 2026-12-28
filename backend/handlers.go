@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -29,6 +31,8 @@ const (
 	maxBodyBytes      = 64 << 10
 	// Leaves room for the "-credentials" suffix and the hash within name limits.
 	maxNameStemLength = 200
+	// Older than any request still creating the Secret's InstanceUser.
+	orphanedSecretAge = time.Minute
 )
 
 // Mirrors the InstanceUser CRD's username pattern.
@@ -73,6 +77,8 @@ type usersResponse struct {
 	Roles []engine.Role `json:"roles"`
 	// CanManage tells whether the caller may create, change and delete users.
 	CanManage bool `json:"canManage"`
+	// NotReady tells that nothing can be changed until the instance is ready.
+	NotReady bool `json:"notReady,omitempty"`
 	// DatabaseError explains why users that exist only in the database are missing.
 	DatabaseError string `json:"databaseError,omitempty"`
 	// CredentialKind tells whether users authenticate with a password or an API key.
@@ -168,6 +174,7 @@ type access struct {
 	engine    engine.Engine
 	target    engine.Target
 	canManage bool
+	notReady  bool
 }
 
 // authorize resolves the instance as the calling user and the engine that
@@ -190,17 +197,21 @@ func (s *server) authorize(r *http.Request, requireManage bool) (access, error) 
 	if !ok {
 		return access{}, &statusError{status: http.StatusNotFound, message: "user management is not supported for this provider"}
 	}
-	canManage, err := s.everest.canManageUsers(r.Context(), token, ref)
+	manage, err := s.everest.manageAccess(r.Context(), token, ref)
 	if err != nil {
 		return access{}, err
 	}
-	if requireManage && !canManage {
+	if requireManage && manage == manageNotReady {
+		return access{}, conflict("the instance isn't ready yet, try again once it is")
+	}
+	if requireManage && manage != manageAllowed {
 		return access{}, &statusError{status: http.StatusForbidden, message: "managing users requires the read-connection permission on the instance"}
 	}
 	return access{
 		engine:    eng,
 		target:    engine.Target{Namespace: ref.namespace, Instance: ref.name},
-		canManage: canManage,
+		canManage: manage == manageAllowed,
+		notReady:  manage == manageNotReady,
 	}, nil
 }
 
@@ -306,6 +317,7 @@ func (s *server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 		Users:                        []userView{},
 		Roles:                        a.engine.Roles(),
 		CanManage:                    a.canManage,
+		NotReady:                     a.notReady,
 		CredentialKind:               engine.CredentialKindOf(a.engine),
 		ExternalCredentialsSupported: engine.ExternalCredentialsSupported(a.engine),
 	}
@@ -354,6 +366,42 @@ func (s *server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// requireSecretAccess refuses a Secret the caller couldn't read through
+// OpenEverest: its value would become the password of a user they control.
+func (s *server) requireSecretAccess(r *http.Request, name string) error {
+	token, err := userToken(r)
+	if err != nil {
+		return err
+	}
+	ref, err := parseInstanceRef(r)
+	if err != nil {
+		return err
+	}
+	return s.everest.requireSecretAccess(r.Context(), token, ref, name)
+}
+
+// deleteOrphanedSecret removes a credentials Secret whose creation was
+// interrupted before its InstanceUser, which would own it, was created. It
+// returns AlreadyExists for any other Secret.
+func (s *server) deleteOrphanedSecret(ctx context.Context, want *corev1.Secret) error {
+	exists := apierrors.NewAlreadyExists(corev1.Resource("secrets"), want.Name)
+	live := &corev1.Secret{}
+	if err := s.kube.Get(ctx, client.ObjectKeyFromObject(want), live); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if len(live.OwnerReferences) > 0 ||
+		live.Labels[controller.InstanceLabel] != want.Labels[controller.InstanceLabel] ||
+		string(live.Data[v1alpha1.SecretKeyUsername]) != string(want.Data[v1alpha1.SecretKeyUsername]) ||
+		time.Since(live.CreationTimestamp.Time) < orphanedSecretAge {
+		return exists
+	}
+	err := s.kube.Delete(ctx, live, client.Preconditions{UID: &live.UID, ResourceVersion: &live.ResourceVersion})
+	if apierrors.IsConflict(err) {
+		return exists
+	}
+	return client.IgnoreNotFound(err)
+}
+
 // POST /api/users?k8sCluster=&namespace=&instance=
 func (s *server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	var req createUserRequest
@@ -390,6 +438,14 @@ func (s *server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		req.PasswordSecretRef.Key = strings.TrimSpace(req.PasswordSecretRef.Key)
 		if req.PasswordSecretRef.Name == "" {
 			writeError(w, badRequest("passwordSecretRef.name is required"))
+			return
+		}
+		if len(validation.IsDNS1123Subdomain(req.PasswordSecretRef.Name)) > 0 {
+			writeError(w, badRequest("invalid passwordSecretRef.name"))
+			return
+		}
+		if err := s.requireSecretAccess(r, req.PasswordSecretRef.Name); err != nil {
+			writeError(w, err)
 			return
 		}
 		desired.Password = engine.SecretKeyRef{
@@ -491,7 +547,16 @@ func (s *server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	for k, v := range creds.Properties {
 		secret.Data[k] = []byte(v)
 	}
-	if err := s.kube.Create(ctx, secret); err != nil {
+	err = s.kube.Create(ctx, secret)
+	if apierrors.IsAlreadyExists(err) {
+		if err = s.deleteOrphanedSecret(ctx, secret); err == nil {
+			err = s.kube.Create(ctx, secret)
+		}
+	}
+	if err != nil {
+		if apierrors.IsAlreadyExists(err) {
+			err = conflict(fmt.Sprintf("Secret %q already exists", secret.Name))
+		}
 		writeError(w, err)
 		return
 	}

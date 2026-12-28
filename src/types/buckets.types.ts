@@ -15,6 +15,7 @@ export interface BucketsResponse {
   buckets: Bucket[];
   supported: boolean;
   canManage: boolean;
+  notReady?: boolean;
   bucketError?: string;
 }
 

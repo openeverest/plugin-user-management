@@ -36,6 +36,8 @@ export interface DatabasesResponse {
   // False when the instance's engine doesn't manage databases.
   supported: boolean;
   canManage: boolean;
+  // True while nothing can be changed because the instance isn't ready.
+  notReady?: boolean;
   // False when only the owner and the users granted a role can connect,
   // whatever a database's connect is.
   connectChoice: boolean;
