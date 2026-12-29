@@ -338,15 +338,14 @@ func TestSyncUsers(t *testing.T) {
 		t.Fatalf("byo password not applied: %q", s.executed[1][0])
 	}
 
-	ctx := context.Background()
 	for username, want := range map[string]string{
-		"app":      "applying the user in PostgreSQL",
+		"app":      "",
 		"nosecret": `password Secret "missing" not found`,
 		"nokey":    `password Secret "empty" has no "password" key`,
 		"other":    `user "other" already exists in the database and isn't managed by OpenEverest`,
 	} {
-		if got := e.PendingReason(ctx, target, username); got != want {
-			t.Errorf("%s: pending reason = %q, want %q", username, got, want)
+		if got := e.UserProblem(target, username); got != want {
+			t.Errorf("%s: problem = %q, want %q", username, got, want)
 		}
 	}
 }
@@ -359,7 +358,7 @@ func TestSyncUsersPostgresError(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "PostgreSQL can't apply the user: permission denied to grant role: line one; line two"
-	if got := e.PendingReason(context.Background(), target, "app"); got != want {
+	if got := e.UserProblem(target, "app"); got != want {
 		t.Fatalf("pending reason = %q, want %q", got, want)
 	}
 
@@ -381,7 +380,7 @@ func TestSyncUsersReservedBySpec(t *testing.T) {
 	if len(s.executed) != 0 {
 		t.Fatalf("executed = %v", s.executed)
 	}
-	if got := e.PendingReason(context.Background(), target, "app_owner"); !strings.Contains(got, "reserved for the operator") {
+	if got := e.UserProblem(target, "app_owner"); !strings.Contains(got, "reserved for the operator") {
 		t.Fatalf("pending reason = %q", got)
 	}
 }

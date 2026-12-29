@@ -168,17 +168,17 @@ func (e *Engine) SyncUsers(ctx context.Context, target engine.Target, users []en
 	var errs []error
 	for _, user := range users {
 		if err := validateUser(user); err != nil {
-			errs = append(errs, err)
+			errs = append(errs, &engine.UserError{Username: user.Username, Err: err})
 			continue
 		}
 		roles, err := normalizeRoles(user.Roles)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("user %q: %w", user.Username, err))
+			errs = append(errs, &engine.UserError{Username: user.Username, Err: err})
 			continue
 		}
 		password, problem, err := e.readPassword(ctx, target.Namespace, user.Password)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("user %q: %w", user.Username, err))
+			errs = append(errs, &engine.UserError{Username: user.Username, Err: err})
 			continue
 		}
 		if problem != "" {
@@ -201,7 +201,7 @@ func (e *Engine) SyncUsers(ctx context.Context, target engine.Target, users []en
 			}
 		}
 		if applied != nil {
-			errs = append(errs, fmt.Errorf("apply user %q: %w", user.Username, applied))
+			errs = append(errs, &engine.UserError{Username: user.Username, Err: applied})
 			continue
 		}
 		e.problems.Delete(problemKey(target, user.Username))

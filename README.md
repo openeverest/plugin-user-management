@@ -75,8 +75,14 @@ status:
   rotation enqueues the instance, without changing data or adding an owner
   reference.
 - `Ready` means the user exists in the instance with exactly the declared
-  roles. Role changes go back to `Pending` until the engine matches.
-  PostgreSQL users may have no roles, such as the owner of an
+  roles. Role changes go back to `Pending` until the engine matches. Where an
+  operator applies passwords on its own (MongoDB, CloudNativePG, MariaDB), the
+  plugin also logs in once with each new password before it says `Ready`.
+- When something can't be applied, the status says why and the plugin tries
+  again every 10 seconds, without holding up the instance's other users.
+  Unexpected database errors are only in the plugin's logs, as they can quote
+  statements with password hashes.
+- PostgreSQL users may have no roles, such as the owner of an
   `InstanceDatabase`; other engines require one. On PostgreSQL, `read` and
   `readWrite` are granted on one InstanceDatabase (see
   [Per-database roles](#per-database-roles)).
@@ -697,7 +703,10 @@ type Engine interface {
 
 Engines whose operator reports per-user errors can also implement
 `PendingReasoner`, to explain in the InstanceUser's status why a user isn't
-applied yet. Engines whose users authenticate with API keys implement
+applied yet. When `SyncUsers` can't apply some users, it returns a `UserError`
+for each and applies the rest; any other error counts for all of them. Engines
+whose operator applies passwords on its own implement `PasswordChecker`.
+Engines whose users authenticate with API keys implement
 `APIKeyEngine` to generate and validate them (the UI then says "API key"), and
 engines whose clients need more than a URI implement
 `ConnectionPropertiesProvider` to add keys, such as `model`, to the

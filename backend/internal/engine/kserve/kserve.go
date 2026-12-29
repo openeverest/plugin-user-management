@@ -234,24 +234,24 @@ func (e *Engine) SyncUsers(ctx context.Context, target engine.Target, users []en
 	var errs []error
 	for _, u := range users {
 		if err := e.ValidateUser(u); err != nil {
-			errs = append(errs, err)
+			errs = append(errs, &engine.UserError{Username: u.Username, Err: err})
 			continue
 		}
 		key, problem, err := e.readKey(ctx, target.Namespace, u.Password)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("user %q: %w", u.Username, err))
+			errs = append(errs, &engine.UserError{Username: u.Username, Err: err})
 			continue
 		}
 		if problem != "" {
 			e.problems.Store(problemKey(target, u.Username), problem)
 			if err := e.deleteKeySecret(ctx, target, u.Username); err != nil {
-				errs = append(errs, fmt.Errorf("user %q: %w", u.Username, err))
+				errs = append(errs, &engine.UserError{Username: u.Username, Err: err})
 			}
 			continue
 		}
 		e.problems.Delete(problemKey(target, u.Username))
 		if err := e.writeKeySecret(ctx, target, owner, u.Username, key); err != nil {
-			errs = append(errs, fmt.Errorf("user %q: %w", u.Username, err))
+			errs = append(errs, &engine.UserError{Username: u.Username, Err: err})
 		}
 	}
 	return errors.Join(errs...)

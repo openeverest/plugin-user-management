@@ -3,10 +3,12 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
 	"sort"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -82,6 +84,10 @@ type Reconciler struct {
 	// MaxConcurrentReconciles is how many instances are reconciled at once;
 	// an instance is never reconciled by two workers. Defaults to 1.
 	MaxConcurrentReconciles int
+
+	// acceptedPasswords keeps the hash of the last password the database
+	// accepted, by InstanceUser UID.
+	acceptedPasswords sync.Map
 }
 
 // IndexInstance registers the InstanceIndex field index.
@@ -141,6 +147,19 @@ type userState struct {
 	phase      string
 	message    string
 	declared   bool
+	// problem keeps an applied user Pending. Unlike with a phase, the user
+	// stays declared: some engines remove users that leave the declaration.
+	problem string
+}
+
+// blocked keeps the user from being applied, or from being Ready when the
+// plugin already manages it.
+func (s *userState) blocked(message string) {
+	if s.declared {
+		s.problem = message
+	} else {
+		s.pending(message)
+	}
 }
 
 func (s *userState) fail(message string) {
@@ -224,8 +243,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		if u.Spec.PasswordSecretRef != nil {
 			if err := r.ensureExternalCredentialsLabel(ctx, target, u.Spec.PasswordSecretRef.Name); err != nil {
-				s.fail(err.Error())
-				continue
+				var foreign errForeignSecret
+				if errors.As(err, &foreign) {
+					s.fail(foreign.Error())
+					continue
+				}
+				s.blocked(problemMessage(ctx, err, "read the password Secret"))
 			}
 		}
 		if usernames[u.Spec.Username] {
@@ -234,8 +257,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		usernames[u.Spec.Username] = true
 		if u.Spec.PasswordSecretRef == nil {
-			if err := r.ensureCredentials(ctx, eng, target, u); err != nil {
+			if err := r.ensureCredentials(ctx, eng, target, u); apierrors.IsConflict(err) {
 				return ctrl.Result{}, err
+			} else if err != nil {
+				var owned *controllerutil.AlreadyOwnedError
+				if errors.As(err, &owned) {
+					err = fmt.Errorf("%w: %w", engine.ErrInvalid, err)
+				}
+				s.blocked(problemMessage(ctx, err, "keep the credentials Secret"))
 			}
 		}
 		declarable, waiting, err := r.declarableRoles(ctx, eng, req, roles)
@@ -263,6 +292,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	return withResync(result, eng, len(states) > 0), nil
 }
 
+// errForeignSecret is a password Secret the user can't use.
+type errForeignSecret string
+
+func (e errForeignSecret) Error() string { return string(e) }
+
 // ensureExternalCredentialsLabel keeps an externally owned Secret in the
 // controller's filtered Secret cache, so edits to it enqueue the instance.
 func (r *Reconciler) ensureExternalCredentialsLabel(ctx context.Context, target engine.Target, name string) error {
@@ -282,7 +316,7 @@ func (r *Reconciler) ensureExternalCredentialsLabel(ctx context.Context, target 
 		return nil
 	}
 	if instance := labels[InstanceLabel]; instance != "" {
-		return fmt.Errorf("credentials Secret %q already belongs to instance %q", name, instance)
+		return errForeignSecret(fmt.Sprintf("credentials Secret %q already belongs to instance %q", name, instance))
 	}
 	orig := secret.DeepCopy()
 	labels = maps.Clone(labels)
@@ -362,12 +396,10 @@ func (r *Reconciler) declarableRoles(ctx context.Context, eng engine.Engine, ins
 func (r *Reconciler) syncDatabase(ctx context.Context, eng engine.Engine, target engine.Target, states []*userState, deleting []*v1alpha1.InstanceUser) (ctrl.Result, error) {
 	dbUsers, err := eng.ListUsers(ctx, target)
 	if err != nil {
-		if !errors.Is(err, engine.ErrNotReady) {
-			return ctrl.Result{}, err
-		}
+		message := problemMessage(ctx, err, "read the instance's users")
 		for _, s := range states {
 			if s.phase == "" {
-				s.pending(err.Error())
+				s.pending(message)
 			}
 		}
 		// Deleted users stay until the database can be reached to drop them,
@@ -378,9 +410,12 @@ func (r *Reconciler) syncDatabase(ctx context.Context, eng engine.Engine, target
 				return ctrl.Result{}, err
 			}
 			if !declared {
-				if err := removeFinalizer(ctx, r.Client, u, Finalizer); err != nil {
-					return ctrl.Result{}, err
-				}
+				err = removeFinalizer(ctx, r.Client, u, Finalizer)
+			} else {
+				err = r.writeStatus(ctx, userDeleting(u, message))
+			}
+			if err != nil {
+				return ctrl.Result{}, err
 			}
 		}
 		return ctrl.Result{RequeueAfter: pendingRequeue}, nil
@@ -434,22 +469,47 @@ func (r *Reconciler) syncDatabase(ctx context.Context, eng engine.Engine, target
 		})
 	}
 
-	if err := eng.SyncUsers(ctx, target, desired); err != nil {
+	err = eng.SyncUsers(ctx, target, desired)
+	if apierrors.IsConflict(err) {
 		return ctrl.Result{}, err
+	}
+	userErrs, syncProblem := map[string]error{}, ""
+	if err != nil {
+		var ok bool
+		if userErrs, ok = engine.UserErrors(err); !ok {
+			syncProblem = problemMessage(ctx, err, "apply the instance's users")
+		}
 	}
 	for _, s := range states {
 		if s.phase != "" {
 			continue
 		}
-		switch dbUser, found := existing[s.user.Spec.Username]; {
+		username := s.user.Spec.Username
+		switch dbUser, found := existing[username]; {
+		case s.problem != "":
+			s.pending(s.problem)
+		case syncProblem != "":
+			s.pending(syncProblem)
+		case userErrs[username] != nil:
+			s.pending(problemMessage(ctx, userErrs[username], fmt.Sprintf("apply user %q", username)))
 		case s.waiting != "":
 			s.pending(s.waiting)
-		case userProblem(eng, target, s.user.Spec.Username) != "":
-			s.pending(userProblem(eng, target, s.user.Spec.Username))
+		case userProblem(eng, target, username) != "":
+			s.pending(userProblem(eng, target, username))
 		case found && engine.SameRoles(dbUser.Roles, s.roles):
-			s.phase = v1alpha1.PhaseReady
+			if problem := r.passwordProblem(ctx, eng, target, s); problem != "" {
+				s.pending(problem)
+			} else {
+				s.phase = v1alpha1.PhaseReady
+			}
 		default:
-			s.pending(pendingMessage(ctx, eng, target, s.user.Spec.Username))
+			message := pendingMessage(ctx, eng, target, username)
+			if s.user.Spec.PasswordSecretRef != nil {
+				if _, problem := r.readPassword(ctx, target, s.password); problem != "" {
+					message = problem
+				}
+			}
+			s.pending(message)
 		}
 	}
 
@@ -460,17 +520,22 @@ func (r *Reconciler) syncDatabase(ctx context.Context, eng engine.Engine, target
 			return ctrl.Result{}, err
 		}
 		if declared && !usernameDeclared(desired, u.Spec.Username) {
-			err := eng.DropUser(ctx, target, u.Spec.Username)
-			if errors.Is(err, engine.ErrInProgress) {
-				if err := r.writeStatus(ctx, &userState{user: u, declared: true, phase: v1alpha1.PhaseDeleting, message: err.Error()}); err != nil {
+			// While the instance still declares the user, its operator would
+			// create a dropped one again.
+			problem := syncProblem
+			if problem == "" {
+				if err := eng.DropUser(ctx, target, u.Spec.Username); err != nil {
+					problem = problemMessage(ctx, err, fmt.Sprintf("drop user %q", u.Spec.Username))
+				}
+			}
+			if problem != "" {
+				if err := r.writeStatus(ctx, userDeleting(u, problem)); err != nil {
 					return ctrl.Result{}, err
 				}
 				result.RequeueAfter = pendingRequeue
 				continue
 			}
-			if err != nil {
-				return ctrl.Result{}, fmt.Errorf("drop user %q: %w", u.Spec.Username, err)
-			}
+			r.acceptedPasswords.Delete(u.UID)
 			log.FromContext(ctx).Info("dropped database user", "user", u.Spec.Username, "instanceUser", u.Name)
 		}
 		if err := removeFinalizer(ctx, r.Client, u, Finalizer); err != nil {
@@ -478,6 +543,53 @@ func (r *Reconciler) syncDatabase(ctx context.Context, eng engine.Engine, target
 		}
 	}
 	return result, nil
+}
+
+func userDeleting(u *v1alpha1.InstanceUser, message string) *userState {
+	return &userState{user: u, declared: true, phase: v1alpha1.PhaseDeleting, message: message}
+}
+
+// passwordProblem tells why the database doesn't accept the user's current
+// password yet, or "" when it does. An accepted password isn't checked again.
+func (r *Reconciler) passwordProblem(ctx context.Context, eng engine.Engine, target engine.Target, s *userState) string {
+	checker, ok := eng.(engine.PasswordChecker)
+	if !ok {
+		return ""
+	}
+	password, problem := r.readPassword(ctx, target, s.password)
+	if problem != "" {
+		return problem
+	}
+	sum := sha256.Sum256(password)
+	if accepted, ok := r.acceptedPasswords.Load(s.user.UID); ok && accepted == sum {
+		return ""
+	}
+	matches, err := checker.CheckPassword(ctx, target, s.user.Spec.Username, string(password))
+	if err != nil {
+		return problemMessage(ctx, err, "check the password")
+	}
+	if !matches {
+		return "waiting for the operator to apply the password"
+	}
+	r.acceptedPasswords.Store(s.user.UID, sum)
+	return ""
+}
+
+// readPassword returns the password a Secret key holds, or why it can't be read.
+func (r *Reconciler) readPassword(ctx context.Context, target engine.Target, ref engine.SecretKeyRef) (password []byte, problem string) {
+	secret := &corev1.Secret{}
+	err := r.Client.Get(ctx, types.NamespacedName{Namespace: target.Namespace, Name: ref.Name}, secret)
+	if apierrors.IsNotFound(err) {
+		return nil, fmt.Sprintf("password Secret %q not found", ref.Name)
+	}
+	if err != nil {
+		return nil, problemMessage(ctx, err, "read the password Secret")
+	}
+	password = secret.Data[ref.Key]
+	if len(password) == 0 {
+		return nil, fmt.Sprintf("password Secret %q has no %q key", ref.Name, ref.Key)
+	}
+	return password, ""
 }
 
 // declared reports whether the InstanceUser claimed its username. The cache

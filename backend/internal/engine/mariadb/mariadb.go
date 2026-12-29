@@ -12,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
@@ -37,6 +38,7 @@ var (
 	_ engine.GrantedConnectEngine = (*Engine)(nil)
 	_ engine.PendingReasoner      = (*Engine)(nil)
 	_ engine.Resyncer             = (*Engine)(nil)
+	_ engine.PasswordChecker      = (*Engine)(nil)
 )
 
 // New returns an engine using mariadb-operator resources and the MariaDB root account.
@@ -81,31 +83,40 @@ func (e *Engine) SyncUsers(ctx context.Context, target engine.Target, users []en
 	sort.Slice(users, func(i, j int) bool { return users[i].Username < users[j].Username })
 	usernames := make(map[string]bool, len(users))
 	normalizedUsers := make([]engine.DesiredUser, 0, len(users))
+	var errs []error
 	for _, user := range users {
-		usernames[user.Username] = true
 		roles, err := normalizeRoles(user.Roles)
-		if err != nil {
-			return fmt.Errorf("user %q: %w", user.Username, err)
+		if err == nil {
+			err = validateUser(user)
 		}
-		if err := validateUser(user); err != nil {
-			return err
+		if err != nil {
+			errs = append(errs, &engine.UserError{Username: user.Username, Err: err})
+			continue
 		}
 		user.Roles = roles
+		usernames[user.Username] = true
 		normalizedUsers = append(normalizedUsers, user)
-		if err := e.ensureWatchLabel(ctx, target.Namespace, user.Password.Name); err != nil {
-			return err
-		}
-		if err := e.apply(ctx, userApplyConfiguration(c, user)); err != nil {
-			return err
-		}
-		for _, role := range user.Roles {
-			if err := e.apply(ctx, grantApplyConfiguration(c, user.Username, role)); err != nil {
-				return fmt.Errorf("apply grant for user %q: %w", user.Username, err)
-			}
+		if err := e.declareUser(ctx, c, target.Namespace, user); err != nil {
+			errs = append(errs, &engine.UserError{Username: user.Username, Err: err})
 		}
 	}
 	if err := deleteUnwantedGrants(ctx, e, target, usernames, expectedGrantNames(c, normalizedUsers)); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Engine) declareUser(ctx context.Context, c cluster, namespace string, user engine.DesiredUser) error {
+	if err := e.ensureWatchLabel(ctx, namespace, user.Password.Name); err != nil {
 		return err
+	}
+	if err := e.apply(ctx, userApplyConfiguration(c, user)); err != nil {
+		return err
+	}
+	for _, role := range user.Roles {
+		if err := e.apply(ctx, grantApplyConfiguration(c, user.Username, role)); err != nil {
+			return fmt.Errorf("apply grant: %w", err)
+		}
 	}
 	return nil
 }
@@ -117,7 +128,7 @@ func (e *Engine) ListUsers(ctx context.Context, target engine.Target) ([]engine.
 	if err != nil {
 		return nil, err
 	}
-	s, err := e.dial(ctx, c)
+	s, err := e.dial(ctx, c, rootUser, c.rootPassword)
 	if err != nil {
 		return nil, err
 	}
@@ -200,6 +211,24 @@ func (e *Engine) DropUser(ctx context.Context, target engine.Target, username st
 		return fmt.Errorf("%w: MariaDB is revoking the user's grants", engine.ErrInProgress)
 	}
 	return e.deleteObject(ctx, userResource, target.Namespace, userName(target.Instance, username), "Delete", "user")
+}
+
+// CheckPassword implements engine.PasswordChecker by logging in.
+func (e *Engine) CheckPassword(ctx context.Context, target engine.Target, username, password string) (bool, error) {
+	c, err := e.resolve(ctx, target)
+	if err != nil {
+		return false, err
+	}
+	s, err := e.dial(ctx, c, username, password)
+	var serverErr *mysql.MySQLError
+	if errors.As(err, &serverErr) && serverErr.Number == errAccessDenied {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	s.close()
+	return true, nil
 }
 
 func (e *Engine) PendingReason(ctx context.Context, target engine.Target, username string) string {

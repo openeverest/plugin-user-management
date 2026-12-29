@@ -259,9 +259,14 @@ func TestDatabaseEngineErrors(t *testing.T) {
 	h.expectPhase("orders", v1alpha1.PhaseFailed, "bad name")
 
 	h.engine.syncDBErr = errors.New("connection reset")
-	if _, err := h.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: ns, Name: "mongo"}}); err == nil {
-		t.Fatal("unexpected error not returned")
+	if res := h.reconcile(); res.RequeueAfter == 0 {
+		t.Error("unexpected error not retried")
 	}
+	h.expectPhase("orders", v1alpha1.PhasePending, `can't apply database "orders": unexpected error`)
+
+	h.engine.listDBErr = errors.New("connection reset")
+	h.reconcile()
+	h.expectPhase("orders", v1alpha1.PhasePending, "can't read the instance's databases")
 }
 
 func TestDatabaseNotReadyReleasesOnlyUndeclared(t *testing.T) {

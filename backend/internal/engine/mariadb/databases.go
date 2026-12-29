@@ -23,7 +23,7 @@ func (e *Engine) ListDatabases(ctx context.Context, target engine.Target) ([]eng
 	if err != nil {
 		return nil, err
 	}
-	s, err := e.dial(ctx, c)
+	s, err := e.dial(ctx, c, rootUser, c.rootPassword)
 	if err != nil {
 		return nil, err
 	}

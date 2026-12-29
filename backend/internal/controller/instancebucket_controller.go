@@ -212,12 +212,10 @@ func (r *BucketReconciler) syncBuckets(
 ) (ctrl.Result, error) {
 	buckets, err := eng.ListBuckets(ctx, target)
 	if err != nil {
-		if !errors.Is(err, engine.ErrNotReady) {
-			return ctrl.Result{}, err
-		}
+		message := problemMessage(ctx, err, "read the instance's buckets")
 		for _, state := range states {
 			if state.phase == "" {
-				state.pending(err.Error())
+				state.pending(message)
 			}
 		}
 		for _, bucket := range deleting {
@@ -226,9 +224,12 @@ func (r *BucketReconciler) syncBuckets(
 				return ctrl.Result{}, err
 			}
 			if !declared {
-				if err := removeFinalizer(ctx, r.Client, bucket, BucketFinalizer); err != nil {
-					return ctrl.Result{}, err
-				}
+				err = removeFinalizer(ctx, r.Client, bucket, BucketFinalizer)
+			} else {
+				err = r.writeStatus(ctx, bucketDeleting(bucket, message))
+			}
+			if err != nil {
+				return ctrl.Result{}, err
 			}
 		}
 		return ctrl.Result{RequeueAfter: pendingRequeue}, nil
@@ -279,10 +280,8 @@ func (r *BucketReconciler) syncBuckets(
 		switch {
 		case errors.Is(err, engine.ErrInvalid):
 			state.fail(err.Error())
-		case errors.Is(err, engine.ErrInProgress), errors.Is(err, engine.ErrNotReady):
-			state.pending(err.Error())
 		case err != nil:
-			return ctrl.Result{}, fmt.Errorf("sync bucket %q: %w", name, err)
+			state.pending(problemMessage(ctx, err, fmt.Sprintf("apply bucket %q", name)))
 		default:
 			state.available = true
 			if found, ok := existing[name]; ok && found.Owner == state.owner {
@@ -301,20 +300,13 @@ func (r *BucketReconciler) syncBuckets(
 		}
 		if declared && !claimed[bucket.Spec.Name] {
 			drop := bucket.Spec.DeletionPolicy == v1alpha1.DeletionPolicyDelete
-			err := eng.ReleaseBucket(ctx, target, bucket.Spec.Name, drop)
-			if errors.Is(err, engine.ErrInProgress) {
-				state := &bucketState{
-					bucket: bucket, declared: true, owner: bucket.Status.Owner,
-					phase: v1alpha1.PhaseDeleting, message: err.Error(),
-				}
-				if err := r.writeStatus(ctx, state); err != nil {
+			if err := eng.ReleaseBucket(ctx, target, bucket.Spec.Name, drop); err != nil {
+				message := problemMessage(ctx, err, fmt.Sprintf("release bucket %q", bucket.Spec.Name))
+				if err := r.writeStatus(ctx, bucketDeleting(bucket, message)); err != nil {
 					return ctrl.Result{}, err
 				}
 				result.RequeueAfter = pendingRequeue
 				continue
-			}
-			if err != nil {
-				return ctrl.Result{}, fmt.Errorf("release bucket %q: %w", bucket.Spec.Name, err)
 			}
 			log.FromContext(ctx).Info("released bucket", "bucket", bucket.Spec.Name, "dropped", drop, "instanceBucket", bucket.Name)
 		}
@@ -323,6 +315,13 @@ func (r *BucketReconciler) syncBuckets(
 		}
 	}
 	return result, nil
+}
+
+func bucketDeleting(bucket *v1alpha1.InstanceBucket, message string) *bucketState {
+	return &bucketState{
+		bucket: bucket, declared: true, owner: bucket.Status.Owner,
+		phase: v1alpha1.PhaseDeleting, message: message,
+	}
 }
 
 func (r *BucketReconciler) declared(ctx context.Context, bucket *v1alpha1.InstanceBucket) (bool, error) {

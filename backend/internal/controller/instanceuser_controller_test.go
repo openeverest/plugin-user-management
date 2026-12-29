@@ -504,10 +504,7 @@ func TestUnsupportedProvider(t *testing.T) {
 func TestClaimsUserBeforeDeclaring(t *testing.T) {
 	h := newHarness(t, instance("percona-server-mongodb"), dbUser("app", "app", readShop))
 	h.engine.syncErr = errors.New("plugin stopped")
-	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: ns, Name: "mongo"}}
-	if _, err := h.r.Reconcile(context.Background(), req); err == nil {
-		t.Fatal("expected the sync error")
-	}
+	h.reconcile()
 	if !h.get("app").Status.Declared {
 		t.Fatal("user declared in the database without being claimed")
 	}
