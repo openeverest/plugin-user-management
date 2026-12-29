@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +46,10 @@ type Engine struct {
 	locksMu  sync.Mutex
 	locks    map[string]*sync.Mutex
 	problems sync.Map
+	// ownerRoles are the roles applied to users on databases they own.
+	// ClickHouse merges those into the owner's privileges, so its grants
+	// don't tell them apart.
+	ownerRoles sync.Map
 }
 
 var (
@@ -164,6 +170,10 @@ func (e *Engine) SyncUsers(ctx context.Context, target engine.Target, users []en
 	}
 	owners := databaseOwners(databases)
 	managedDatabases := databaseNamesManaged(databases)
+	privileges, err := s.privileges(ctx)
+	if err != nil {
+		return err
+	}
 
 	var errs []error
 	for _, user := range users {
@@ -192,7 +202,7 @@ func (e *Engine) SyncUsers(ctx context.Context, target engine.Target, users []en
 		}
 
 		hash := sha256Hex([]byte(password))
-		statements := userStatements(c, user.Username, hash, roles, owners, managedDatabases)
+		statements := userStatements(c, user.Username, hash, roles, owners, managedDatabases, privileges.database)
 		var applied error
 		for _, statement := range statements {
 			if err := s.exec(ctx, statement); err != nil {
@@ -205,12 +215,18 @@ func (e *Engine) SyncUsers(ctx context.Context, target engine.Target, users []en
 			continue
 		}
 		e.problems.Delete(problemKey(target, user.Username))
+		e.ownerRoles.Store(problemKey(target, user.Username), slices.DeleteFunc(roles, func(role engine.RoleGrant) bool {
+			return role.Database == "" || owners[role.Database] != user.Username
+		}))
 	}
 	return errors.Join(errs...)
 }
 
+// userStatements declares the user and its access. Privileges are granted
+// before the others are revoked, so a user never loses access it should have,
+// and all of it is repeated on every sync, so replicas added later get it too.
 func userStatements(c cluster, username, passwordHash string, roles []engine.RoleGrant,
-	owners map[string]string, managedDatabases []string,
+	owners map[string]string, managedDatabases, databasePrivileges []string,
 ) []string {
 	user := quoteIdent(username)
 	hash := quoteString(passwordHash)
@@ -220,36 +236,53 @@ func userStatements(c cluster, username, passwordHash string, roles []engine.Rol
 			" HOST ANY DEFAULT DATABASE " + quoteIdent(defaultDatabase),
 		"GRANT" + c.onCluster() + " " + quoteIdent(managedRole) + " TO " + user,
 		"ALTER USER " + user + c.onCluster() + " IDENTIFIED WITH sha256_hash BY " + hash,
-		"REVOKE" + c.onCluster() + " SELECT ON `system`.* FROM " + user,
+	}
+	roleOn := map[string]string{}
+	monitor, clusterDDL := false, false
+	for _, grant := range roles {
+		if grant.Role == roleMonitor {
+			monitor = true
+		} else {
+			roleOn[grant.Database] = grant.Role
+		}
 	}
 	for _, database := range managedDatabases {
-		statements = append(statements, "REVOKE"+c.onCluster()+" ALL PRIVILEGES ON "+
-			quoteIdent(database)+".* FROM "+user)
-	}
-	for _, grant := range roles {
-		switch grant.Role {
-		case roleMonitor:
-			statements = append(statements,
-				"GRANT"+c.onCluster()+" SELECT ON "+quoteIdent("system")+".* TO "+user)
-		default:
-			option := ""
-			if grant.Role == roleDBOwner {
-				option = " WITH GRANT OPTION"
-			}
-			statements = append(statements, "GRANT"+c.onCluster()+" "+
-				strings.Join(rolePrivileges(grant.Role), ", ")+" ON "+
-				quoteIdent(grant.Database)+".* TO "+user+option)
-			if grant.Role == roleDBOwner {
-				statements = append(statements, "GRANT"+c.onCluster()+" CLUSTER ON *.* TO "+user)
-			}
+		if owners[database] == username {
+			roleOn[database] = roleDBOwner
 		}
 	}
-	for database, owner := range owners {
-		if owner == username {
-			statements = append(statements, "GRANT"+c.onCluster()+
-				" ALL ON "+quoteIdent(database)+".* TO "+user+" WITH GRANT OPTION",
-				"GRANT"+c.onCluster()+" CLUSTER ON *.* TO "+user)
+	revoke := "REVOKE" + c.onCluster() + " "
+	for _, database := range slices.Sorted(maps.Keys(roleOn)) {
+		role, on := roleOn[database], " ON "+quoteIdent(database)+".*"
+		if role == roleDBOwner {
+			clusterDDL = true
+			statements = append(statements, "GRANT"+c.onCluster()+" ALL"+on+" TO "+user+" WITH GRANT OPTION")
+			continue
 		}
+		wanted := rolePrivileges(role)
+		privileges := strings.Join(wanted, ", ")
+		statements = append(statements,
+			"GRANT"+c.onCluster()+" "+privileges+on+" TO "+user,
+			revoke+"GRANT OPTION FOR "+privileges+on+" FROM "+user)
+		others := slices.DeleteFunc(slices.Clone(databasePrivileges), func(p string) bool { return slices.Contains(wanted, p) })
+		if len(others) > 0 {
+			statements = append(statements, revoke+strings.Join(others, ", ")+on+" FROM "+user)
+		}
+	}
+	for _, database := range managedDatabases {
+		if roleOn[database] == "" {
+			statements = append(statements, revoke+"ALL PRIVILEGES ON "+quoteIdent(database)+".* FROM "+user)
+		}
+	}
+	if monitor {
+		statements = append(statements, "GRANT"+c.onCluster()+" SELECT ON `system`.* TO "+user)
+	} else {
+		statements = append(statements, revoke+"SELECT ON `system`.* FROM "+user)
+	}
+	if clusterDDL {
+		statements = append(statements, "GRANT"+c.onCluster()+" CLUSTER ON *.* TO "+user)
+	} else {
+		statements = append(statements, revoke+"CLUSTER ON *.* FROM "+user)
 	}
 	return statements
 }
@@ -277,11 +310,33 @@ func (e *Engine) ListUsers(ctx context.Context, target engine.Target) ([]engine.
 	if err != nil {
 		return nil, err
 	}
+	privileges, err := s.privileges(ctx)
+	if err != nil {
+		return nil, err
+	}
+	members, err := s.roleMembers(ctx)
+	if err != nil {
+		return nil, err
+	}
 	owners := databaseOwners(databases)
-	roleGrants := grantsForUsers(grants, owners)
+	// ClickHouse keeps grants on databases that were dropped or retained. The
+	// plugin doesn't manage those, so they don't count as its users' roles.
+	grants = slices.DeleteFunc(grants, func(grant databaseGrant) bool {
+		return members[grant.username] && grant.database != "system" && owners[grant.database] == ""
+	})
+	roleGrants := grantsForUsers(grants, owners, privileges)
+	held := grantsForUsers(grants, nil, privileges)
 
 	out := make([]engine.User, 0, len(users))
 	for _, user := range users {
+		if roles, ok := e.ownerRoles.Load(problemKey(target, user.name)); ok {
+			for _, role := range roles.([]engine.RoleGrant) {
+				full := engine.RoleGrant{Role: roleDBOwner, Database: role.Database}
+				if owners[role.Database] == user.name && slices.Contains(held[user.name], full) {
+					roleGrants[user.name] = append(roleGrants[user.name], role)
+				}
+			}
+		}
 		out = append(out, engine.User{
 			Username: user.name,
 			Roles:    roleGrants[user.name],
@@ -291,9 +346,8 @@ func (e *Engine) ListUsers(ctx context.Context, target engine.Target) ([]engine.
 	return out, nil
 }
 
-func grantsForUsers(grants []databaseGrant, owners map[string]string) map[string][]engine.RoleGrant {
+func grantsForUsers(grants []databaseGrant, owners map[string]string, tree privilegeTree) map[string][]engine.RoleGrant {
 	byUserDatabase := map[string]map[string]map[string]bool{}
-	grantOptions := map[string]map[string]bool{}
 	monitor := map[string]bool{}
 	for _, grant := range grants {
 		if grant.database == "system" && (grant.table == "" || grant.table == "*") &&
@@ -310,11 +364,8 @@ func grantsForUsers(grants []databaseGrant, owners map[string]string) map[string
 		if byUserDatabase[grant.username][grant.database] == nil {
 			byUserDatabase[grant.username][grant.database] = map[string]bool{}
 		}
-		byUserDatabase[grant.username][grant.database][grant.accessType] = true
-		if grantOptions[grant.username] == nil {
-			grantOptions[grant.username] = map[string]bool{}
-		}
-		grantOptions[grant.username][grant.database] = grantOptions[grant.username][grant.database] || grant.grantOption
+		held := byUserDatabase[grant.username][grant.database]
+		held[grant.accessType] = held[grant.accessType] || grant.grantOption
 	}
 
 	out := map[string][]engine.RoleGrant{}
@@ -323,7 +374,7 @@ func grantsForUsers(grants []databaseGrant, owners map[string]string) map[string
 			if owners[database] == username {
 				continue
 			}
-			role := roleForPrivileges(privileges, grantOptions[username][database])
+			role := roleForPrivileges(privileges, tree)
 			if role != "" {
 				out[username] = append(out[username], engine.RoleGrant{Role: role, Database: database})
 			}
@@ -355,6 +406,7 @@ func (e *Engine) DropUser(ctx context.Context, target engine.Target, username st
 	}
 	if !members[username] {
 		e.problems.Delete(problemKey(target, username))
+		e.ownerRoles.Delete(problemKey(target, username))
 		return nil
 	}
 	databases, err := s.databases(ctx)
@@ -371,6 +423,7 @@ func (e *Engine) DropUser(ctx context.Context, target engine.Target, username st
 	if err := s.exec(ctx, "DROP USER IF EXISTS "+quoteIdent(username)+c.onCluster()); err != nil {
 		return fmt.Errorf("drop ClickHouse user: %w", err)
 	}
+	e.ownerRoles.Delete(problemKey(target, username))
 	e.problems.Delete(problemKey(target, username))
 	return nil
 }

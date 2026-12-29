@@ -90,21 +90,20 @@ func rolePrivileges(role string) []string {
 		return []string{"SELECT"}
 	case roleReadWrite:
 		return []string{"SELECT", "INSERT", "ALTER UPDATE", "ALTER DELETE"}
-	case roleDBOwner:
-		return []string{"ALL"}
 	default:
 		return nil
 	}
 }
 
-func roleForPrivileges(privileges map[string]bool, grantOption bool) string {
+// roleForPrivileges returns the role that a user's privileges on a database
+// add up to.
+func roleForPrivileges(granted map[string]bool, tree privilegeTree) string {
 	switch {
-	case privileges["ALL"] && grantOption:
+	case len(tree.database) > 0 && tree.holds(granted, tree.database, true):
 		return roleDBOwner
-	case privileges["SELECT"] && privileges["INSERT"] &&
-		privileges["ALTER UPDATE"] && privileges["ALTER DELETE"]:
+	case tree.holds(granted, rolePrivileges(roleReadWrite), false):
 		return roleReadWrite
-	case privileges["SELECT"]:
+	case tree.holds(granted, rolePrivileges(roleRead), false):
 		return roleRead
 	default:
 		return ""
