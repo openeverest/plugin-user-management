@@ -862,6 +862,7 @@ per-database group roles aren't listed as users.
 ```bash
 npm install
 make test             # backend + frontend tests
+make test-e2e         # real MongoDB and PostgreSQL, on the current cluster (test/e2e/run.sh)
 make generate         # DeepCopy code and the CRD from backend/api
 make build-frontend   # dist/main.js
 make docker-build IMG=<registry>/plugin-user-management:dev
