@@ -187,7 +187,7 @@ func TestBucketErrorsAreReported(t *testing.T) {
 	old.DeletionTimestamp = &now
 	old.Finalizers = []string{BucketFinalizer}
 	old.Status.Declared = true
-	h := newBucketHarness(t, instance("provider-seaweedfs"), instanceBucket("uploads", "uploads", ""), old)
+	h := newBucketHarness(t, instance("seaweedfs"), instanceBucket("uploads", "uploads", ""), old)
 
 	h.engine.syncErr = errors.New("boom")
 	h.reconcile()

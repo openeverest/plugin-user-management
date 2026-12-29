@@ -9,18 +9,24 @@ const TAB_PATH = 'access';
 // their databases too where the engine manages them.
 const SUPPORTED_PROVIDERS = [
   'percona-server-mongodb',
-  'provider-cloudnative-pg',
-  'provider-percona-postgresql',
+  'cloudnative-pg',
+  'percona-postgresql',
   'provider-altinity-clickhouse',
   'altinity-clickhouse',
-  'provider-kserve',
+  'kserve',
   'mssql',
   'mariadb',
   'percona-xtradb-cluster',
   'valkey',
-  'provider-seaweedfs',
+  'seaweedfs',
   'ducklake',
   'provider-ducklake',
+  // The names these providers registered before openeverest/openeverest#4189,
+  // which their released versions still use. They can be dropped after GA.
+  'provider-cloudnative-pg',
+  'provider-percona-postgresql',
+  'provider-kserve',
+  'provider-seaweedfs',
 ];
 
 const register: PluginRegisterFn = (api) => {

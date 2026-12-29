@@ -15,8 +15,14 @@ import (
 )
 
 const (
-	ProviderName = "provider-seaweedfs"
-	FieldManager = "plugin-user-management"
+	// ProviderName is the provider (Instance spec.providerRef.name) this
+	// engine serves.
+	ProviderName = "seaweedfs"
+	// LegacyProviderName is the name the provider registered before
+	// openeverest/openeverest#4189. Released providers still use it; it can be
+	// dropped after GA.
+	LegacyProviderName = "provider-seaweedfs"
+	FieldManager       = "plugin-user-management"
 
 	managedByLabel = "app.kubernetes.io/managed-by"
 	managedBy      = "plugin-user-management"

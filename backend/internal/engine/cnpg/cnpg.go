@@ -22,7 +22,12 @@ import (
 )
 
 // ProviderName is the provider (Instance spec.providerRef.name) this engine serves.
-const ProviderName = "provider-cloudnative-pg"
+const ProviderName = "cloudnative-pg"
+
+// LegacyProviderName is the name the provider registered before
+// openeverest/openeverest#4189. Released providers still use it; it can be
+// dropped after GA.
+const LegacyProviderName = "provider-cloudnative-pg"
 
 const (
 	pgerrInvalidPassword       = "28P01"

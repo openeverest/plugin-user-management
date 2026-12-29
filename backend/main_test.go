@@ -153,8 +153,8 @@ func newTestEnv(t *testing.T, provider string, instanceStatus, connectionStatus 
 	return env
 }
 
-const keyProvider = "provider-kserve"
-const s3Provider = "provider-seaweedfs"
+const keyProvider = "kserve"
+const s3Provider = "seaweedfs"
 
 // fakeKeyEngine is an engine whose users authenticate with API keys and
 // need a model name to connect.

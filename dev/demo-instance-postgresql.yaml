@@ -5,6 +5,8 @@ metadata:
   namespace: um-test
 spec:
   providerRef:
+    # The name released providers register; releases with
+    # openeverest/openeverest#4189 register cloudnative-pg.
     name: provider-cloudnative-pg
   components:
     engine:
