@@ -3,6 +3,7 @@ import { UserAction } from './users-tab.types';
 
 export const Messages = {
   loadFailed: (reason: string) => `Failed to load users: ${reason}`,
+  notReady: 'You can create and change users once the instance is ready.',
   readOnly:
     "You can view users. Creating and changing them takes permission to read this instance's connection details.",
   columns: {

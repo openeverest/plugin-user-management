@@ -7,6 +7,7 @@ export const Messages = {
   createDatabase: 'Create database',
   loadFailed: (reason: string) => `Failed to load databases: ${reason}`,
   unsupported: 'Databases of this instance are not managed by OpenEverest.',
+  notReady: 'You can create and change databases once the instance is ready.',
   readOnly:
     "You can view databases. Creating and changing them takes permission to read this instance's connection details.",
   databaseError: (reason: string) =>

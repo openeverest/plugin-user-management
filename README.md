@@ -731,10 +731,13 @@ engine's RBAC to the chart and the provider to the tab's `providers` (in
 | See the Access tab | `use` on the plugin (`plugins`, `<cluster>/plugin-user-management`) |
 | List users | `read` on the instance |
 | Create, change roles, show credentials, reset password, delete | `read-connection` on the instance |
+| Create a user with an existing Secret (`passwordSecretRef`) | also `read` on `secrets` in the namespace |
 
 Changing users takes `read-connection` because whoever can read the
 instance's admin credentials can already manage its users with them; the
-plugin doesn't introduce a new permission. With `kubectl`, Kubernetes RBAC on
+plugin doesn't introduce a new permission. An existing Secret needs its own
+permission, because its value becomes the password of a user the caller
+controls. With `kubectl`, Kubernetes RBAC on
 `instanceusers` applies instead.
 
 The controller enforces these rules whichever way an InstanceUser is created:

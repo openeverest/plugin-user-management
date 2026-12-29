@@ -39,6 +39,26 @@ const renderTab = (databasesSupported: boolean, bucketsSupported = false) =>
 describe('AccessTab', () => {
   afterEach(cleanup);
 
+  it('tells that the instance is not ready instead of asking for permissions', async () => {
+    const access = { canManage: false, notReady: true };
+    const api = {
+      fetch: async (path: string) =>
+        path.startsWith('/api/databases')
+          ? json({ databases: [], supported: true, ...access })
+          : json({ users: [], roles: [], databasesSupported: true, ...access }),
+    } as unknown as PluginApi;
+    render(
+      <PluginApiContext.Provider value={api}>
+        <QueryClientProvider client={new QueryClient()}>
+          <AccessTab namespace="ns" instanceName="pg" />
+        </QueryClientProvider>
+      </PluginApiContext.Provider>
+    );
+    expect(await screen.findByText(/create and change users once the instance is ready/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole('tab', { name: Messages.sections.databases }));
+    expect(await screen.findByText(/create and change databases once the instance is ready/)).toBeTruthy();
+  });
+
   it('shows users and databases as sections where databases are managed', async () => {
     renderTab(true);
     const tabs = await screen.findByRole('tablist', { name: Messages.sectionsLabel });
