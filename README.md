@@ -75,8 +75,14 @@ status:
   rotation enqueues the instance, without changing data or adding an owner
   reference.
 - `Ready` means the user exists in the instance with exactly the declared
-  roles. Role changes go back to `Pending` until the engine matches.
-  PostgreSQL users may have no roles, such as the owner of an
+  roles. Role changes go back to `Pending` until the engine matches. Where an
+  operator applies passwords on its own (MongoDB, CloudNativePG, MariaDB), the
+  plugin also logs in once with each new password before it says `Ready`.
+- When something can't be applied, the status says why and the plugin tries
+  again every 10 seconds, without holding up the instance's other users.
+  Unexpected database errors are only in the plugin's logs, as they can quote
+  statements with password hashes.
+- PostgreSQL users may have no roles, such as the owner of an
   `InstanceDatabase`; other engines require one. On PostgreSQL, `read` and
   `readWrite` are granted on one InstanceDatabase (see
   [Per-database roles](#per-database-roles)).
@@ -242,6 +248,10 @@ status:
   `GRANT OPTION` on that database, while other users need an explicit scoped
   role. On replicated topologies, users, grants and database DDL are applied
   with `ON CLUSTER`; standalone installations apply them locally.
+  With `Retain`, the former owner and other users keep their access to the
+  database. Changing the owner or releasing with `Retain` needs ClickHouse
+  25.8 or later; on older versions the InstanceDatabase says so until the
+  instance is upgraded.
 - MariaDB database owners receive `ALL PRIVILEGES` with `GRANT OPTION`.
   User and database management is delegated to mariadb-operator; the plugin
   uses `root` only to read the accounts and schemas that actually exist.
@@ -698,7 +708,10 @@ type Engine interface {
 
 Engines whose operator reports per-user errors can also implement
 `PendingReasoner`, to explain in the InstanceUser's status why a user isn't
-applied yet. Engines whose users authenticate with API keys implement
+applied yet. When `SyncUsers` can't apply some users, it returns a `UserError`
+for each and applies the rest; any other error counts for all of them. Engines
+whose operator applies passwords on its own implement `PasswordChecker`.
+Engines whose users authenticate with API keys implement
 `APIKeyEngine` to generate and validate them (the UI then says "API key"), and
 engines whose clients need more than a URI implement
 `ConnectionPropertiesProvider` to add keys, such as `model`, to the
@@ -719,10 +732,13 @@ engine's RBAC to the chart and the provider to the tab's `providers` (in
 | See the Access tab | `use` on the plugin (`plugins`, `<cluster>/plugin-user-management`) |
 | List users | `read` on the instance |
 | Create, change roles, show credentials, reset password, delete | `read-connection` on the instance |
+| Create a user with an existing Secret (`passwordSecretRef`) | also `read` on `secrets` in the namespace |
 
 Changing users takes `read-connection` because whoever can read the
 instance's admin credentials can already manage its users with them; the
-plugin doesn't introduce a new permission. With `kubectl`, Kubernetes RBAC on
+plugin doesn't introduce a new permission. An existing Secret needs its own
+permission, because its value becomes the password of a user the caller
+controls. With `kubectl`, Kubernetes RBAC on
 `instanceusers` applies instead.
 
 The backend checks both through the OpenEverest API, as the signed-in user,
@@ -897,6 +913,7 @@ per-database group roles aren't listed as users.
 ```bash
 npm install
 make test             # backend + frontend tests
+make test-e2e         # real MongoDB and PostgreSQL, on the current cluster (test/e2e/run.sh)
 make generate         # DeepCopy code and the CRD from backend/api
 make build-frontend   # dist/main.js
 make docker-build IMG=<registry>/plugin-user-management:dev

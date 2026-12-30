@@ -1,6 +1,7 @@
 package clickhouse
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -50,14 +51,22 @@ func TestGrantsForUsers(t *testing.T) {
 		{username: "app", accessType: "INSERT", database: "orders"},
 		{username: "app", accessType: "ALTER UPDATE", database: "orders"},
 		{username: "app", accessType: "ALTER DELETE", database: "orders"},
-		{username: "owner", accessType: "ALL", database: "orders", grantOption: true},
-		{username: "dba", accessType: "ALL", database: "audit", grantOption: true},
+		{username: "owner", accessType: "SELECT", database: "orders", grantOption: true},
+		{username: "dba", accessType: "SELECT", database: "audit", grantOption: true},
+		{username: "dba", accessType: "INSERT", database: "audit", grantOption: true},
+		{username: "dba", accessType: "ALTER TABLE", database: "audit", grantOption: true},
+		{username: "dba", accessType: "DROP TABLE", database: "audit", grantOption: true},
+		{username: "writer", accessType: "SELECT", database: "audit"},
+		{username: "writer", accessType: "INSERT", database: "audit"},
+		{username: "writer", accessType: "ALTER TABLE", database: "audit"},
+		{username: "writer", accessType: "DROP TABLE", database: "audit"},
 		{username: "metrics", accessType: "SELECT", database: "system", table: "*"},
 	}
-	got := grantsForUsers(grants, map[string]string{"orders": "owner"})
+	got := grantsForUsers(grants, map[string]string{"orders": "owner"}, testPrivileges)
 	assert.ElementsMatch(t, []engine.RoleGrant{{Role: roleReadWrite, Database: "orders"}}, got["app"])
 	assert.Empty(t, got["owner"], "database ownership is implicit, not an InstanceUser role")
 	assert.ElementsMatch(t, []engine.RoleGrant{{Role: roleDBOwner, Database: "audit"}}, got["dba"])
+	assert.ElementsMatch(t, []engine.RoleGrant{{Role: roleReadWrite, Database: "audit"}}, got["writer"], "dbOwner can also grant")
 	assert.ElementsMatch(t, []engine.RoleGrant{{Role: roleMonitor}}, got["metrics"])
 }
 
@@ -69,6 +78,7 @@ func TestUserStatementsUseHashAndScopedPrivileges(t *testing.T) {
 		[]engine.RoleGrant{{Role: roleReadWrite, Database: "orders"}, {Role: roleMonitor}},
 		map[string]string{"owned": "orders-app"},
 		[]string{"orders", "owned"},
+		testPrivileges.database,
 	)
 
 	joined := stringsJoin(queries)
@@ -80,6 +90,29 @@ func TestUserStatementsUseHashAndScopedPrivileges(t *testing.T) {
 	assert.Contains(t, joined, "ALL ON `owned`.* TO `orders-app` WITH GRANT OPTION")
 	assert.Contains(t, joined, "GRANT ON CLUSTER `clickhouse` CLUSTER ON *.* TO `orders-app`")
 	assert.NotContains(t, joined, "password")
+}
+
+// Revoking what a user should have, even for a moment, fails its queries.
+func TestUserStatementsNeverRevokeWantedAccess(t *testing.T) {
+	statements := userStatements(cluster{}, "app", "hash",
+		[]engine.RoleGrant{{Role: roleReadWrite, Database: "orders"}, {Role: roleDBOwner, Database: "audit"}, {Role: roleMonitor}},
+		nil, []string{"audit", "orders", "other"}, testPrivileges.database)
+	var revokes []string
+	for _, s := range statements {
+		if strings.HasPrefix(s, "REVOKE") {
+			revokes = append(revokes, s)
+		}
+	}
+	assert.Equal(t, []string{
+		"REVOKE GRANT OPTION FOR SELECT, INSERT, ALTER UPDATE, ALTER DELETE ON `orders`.* FROM `app`",
+		"REVOKE DROP TABLE ON `orders`.* FROM `app`",
+		"REVOKE ALL PRIVILEGES ON `other`.* FROM `app`",
+	}, revokes)
+
+	joined := stringsJoin(userStatements(cluster{}, "app", "hash",
+		[]engine.RoleGrant{{Role: roleRead, Database: "orders"}}, nil, []string{"orders"}, testPrivileges.database))
+	assert.Contains(t, joined, "REVOKE CLUSTER ON *.* FROM `app`")
+	assert.Contains(t, joined, "REVOKE SELECT ON `system`.* FROM `app`")
 }
 
 func stringsJoin(values []string) string {

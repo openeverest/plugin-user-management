@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -400,5 +401,26 @@ func TestDatabaseRoleName(t *testing.T) {
 	}
 	if long := databaseRoleName(strings.Repeat("i", 250), "app"); len(long) > 253 {
 		t.Errorf("name too long: %d", len(long))
+	}
+}
+
+func TestCheckPassword(t *testing.T) {
+	for _, tc := range []struct {
+		err     error
+		want    bool
+		wantErr bool
+	}{
+		{nil, true, false},
+		{&pgconn.PgError{Code: "28P01", Message: "password authentication failed"}, false, false},
+		{&pgconn.PgError{Code: "42501", Message: "permission denied for database"}, true, false},
+		{&pgconn.PgError{Code: "57P03", Message: "the database system is starting up"}, false, true},
+	} {
+		e := newTestEngine(&fakeSession{}, []runtime.Object{cnpgCluster(map[string]any{}, true)})
+		e.dialAs = func(context.Context, cluster, string, string, string) (session, error) {
+			return &fakeSession{}, tc.err
+		}
+		if got, err := e.CheckPassword(context.Background(), target, "app", "pw"); got != tc.want || (err != nil) != tc.wantErr {
+			t.Errorf("%v: got %v, %v", tc.err, got, err)
+		}
 	}
 }

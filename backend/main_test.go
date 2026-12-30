@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -88,6 +89,8 @@ func fakeEverest(t *testing.T, provider string, instanceStatus, connectionStatus
 		case "/v1/clusters/main/namespaces/ns/instances/mongo/connection":
 			w.WriteHeader(connectionStatus)
 			_, _ = w.Write([]byte(`{"password":"admin-secret"}`))
+		case "/v1/clusters/main/namespaces/ns/secrets/not-allowed":
+			w.WriteHeader(http.StatusForbidden)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -425,20 +428,64 @@ func TestCreateS3UserPreparesAccessKey(t *testing.T) {
 	}
 }
 
+// The Secret comes before the InstanceUser that owns it, so a request that
+// stopped in between must not block the username forever.
+func TestCreateUserReplacesOnlyOrphanedSecret(t *testing.T) {
+	name := userResourceName("mongo", "app") + "-credentials"
+	for desc, tc := range map[string]struct {
+		change func(*corev1.Secret)
+		want   int
+	}{
+		"orphaned":         {func(*corev1.Secret) {}, http.StatusCreated},
+		"just created":     {func(s *corev1.Secret) { s.CreationTimestamp = metav1.Now() }, http.StatusConflict},
+		"owned":            {func(s *corev1.Secret) { s.OwnerReferences = []metav1.OwnerReference{{Name: "x", UID: "x"}} }, http.StatusConflict},
+		"other instance":   {func(s *corev1.Secret) { s.Labels[controller.InstanceLabel] = "other" }, http.StatusConflict},
+		"not the plugin's": {func(s *corev1.Secret) { s.Data = map[string][]byte{"token": []byte("x")} }, http.StatusConflict},
+	} {
+		t.Run(desc, func(t *testing.T) {
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: name, Namespace: "ns", UID: "old", CreationTimestamp: metav1.NewTime(time.Now().Add(-time.Hour)),
+					Labels: map[string]string{controller.InstanceLabel: "mongo"},
+				},
+				Data: map[string][]byte{"username": []byte("app"), "password": []byte("old-password")},
+			}
+			tc.change(secret)
+			env := newTestEnv(t, "percona-server-mongodb", http.StatusOK, http.StatusOK, secret)
+			rec := env.do(http.MethodPost, "/api/users"+testQuery, `{"username":"app","roles":[{"role":"read","database":"shop"}]}`)
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.want, rec.Body)
+			}
+			if replaced := env.secret(name).UID != "old"; replaced != (tc.want == http.StatusCreated) {
+				t.Errorf("Secret replaced = %v", replaced)
+			}
+		})
+	}
+}
+
+func TestListWhenInstanceNotReady(t *testing.T) {
+	env := newTestEnv(t, "percona-server-mongodb", http.StatusOK, http.StatusNotFound)
+	if rec := env.do(http.MethodGet, "/api/users"+testQuery, ""); !strings.Contains(rec.Body.String(), `"canManage":false,"notReady":true`) {
+		t.Errorf("body = %s", rec.Body)
+	}
+}
+
 func TestCreateUserRejects(t *testing.T) {
 	cases := map[string]struct {
 		body string
 		want int
 	}{
-		"bad username":          {`{"username":"-x","roles":[{"role":"read","database":"a"}]}`, http.StatusBadRequest},
-		"short password":        {`{"username":"x","password":"short","roles":[{"role":"read","database":"a"}]}`, http.StatusBadRequest},
-		"two password sources":  {`{"username":"x","password":"long-enough","passwordSecretRef":{"name":"external"},"roles":[{"role":"read","database":"a"}]}`, http.StatusBadRequest},
-		"empty external Secret": {`{"username":"x","passwordSecretRef":{"name":" "},"roles":[{"role":"read","database":"a"}]}`, http.StatusBadRequest},
-		"ungrantable role":      {`{"username":"x","roles":[{"role":"root"}]}`, http.StatusBadRequest},
-		"reserved username":     {`{"username":"reserved","roles":[{"role":"readAnyDatabase"}]}`, http.StatusBadRequest},
-		"already declared":      {`{"username":"app","roles":[{"role":"read","database":"a"}]}`, http.StatusConflict},
-		"exists in database":    {`{"username":"boss","roles":[{"role":"read","database":"a"}]}`, http.StatusConflict},
-		"unknown body fields":   {`{"username":"x","roles":[],"extra":1}`, http.StatusBadRequest},
+		"bad username":            {`{"username":"-x","roles":[{"role":"read","database":"a"}]}`, http.StatusBadRequest},
+		"short password":          {`{"username":"x","password":"short","roles":[{"role":"read","database":"a"}]}`, http.StatusBadRequest},
+		"two password sources":    {`{"username":"x","password":"long-enough","passwordSecretRef":{"name":"external"},"roles":[{"role":"read","database":"a"}]}`, http.StatusBadRequest},
+		"empty external Secret":   {`{"username":"x","passwordSecretRef":{"name":" "},"roles":[{"role":"read","database":"a"}]}`, http.StatusBadRequest},
+		"invalid external Secret": {`{"username":"x","passwordSecretRef":{"name":"../instances/x"},"roles":[{"role":"read","database":"a"}]}`, http.StatusBadRequest},
+		"Secret not readable":     {`{"username":"x","passwordSecretRef":{"name":"not-allowed"},"roles":[{"role":"read","database":"a"}]}`, http.StatusForbidden},
+		"ungrantable role":        {`{"username":"x","roles":[{"role":"root"}]}`, http.StatusBadRequest},
+		"reserved username":       {`{"username":"reserved","roles":[{"role":"readAnyDatabase"}]}`, http.StatusBadRequest},
+		"already declared":        {`{"username":"app","roles":[{"role":"read","database":"a"}]}`, http.StatusConflict},
+		"exists in database":      {`{"username":"boss","roles":[{"role":"read","database":"a"}]}`, http.StatusConflict},
+		"unknown body fields":     {`{"username":"x","roles":[],"extra":1}`, http.StatusBadRequest},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -535,6 +582,7 @@ func TestAuthorization(t *testing.T) {
 		"update read only":      {"percona-server-mongodb", 200, 403, "PUT", "/api/users/mongo-app-1/roles" + testQuery, `{"roles":[{"role":"read","database":"a"}]}`, "token", 403},
 		"credentials read only": {"percona-server-mongodb", 200, 403, "GET", "/api/users/mongo-app-1/credentials" + testQuery, "", "token", 403},
 		"reset read only":       {"percona-server-mongodb", 200, 403, "POST", "/api/users/mongo-app-1/password" + testQuery, `{}`, "token", 403},
+		"create not ready":      {"percona-server-mongodb", 200, 404, "POST", "/api/users" + testQuery, `{"username":"a","roles":[{"role":"read","database":"a"}]}`, "token", 409},
 		"delete read only":      {"percona-server-mongodb", 200, 403, "DELETE", "/api/users/mongo-app-1" + testQuery, "", "token", 403},
 	}
 	for name, tc := range cases {

@@ -37,6 +37,8 @@ export interface UsersResponse {
   users: DbUser[];
   roles: Role[];
   canManage: boolean;
+  // True while nothing can be changed because the instance isn't ready.
+  notReady?: boolean;
   databaseError?: string;
   credentialKind?: CredentialKind;
   // False when users may have no roles, e.g. a PostgreSQL database's owner.

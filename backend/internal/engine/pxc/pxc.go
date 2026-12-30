@@ -161,7 +161,7 @@ func (e *Engine) SyncUsers(ctx context.Context, target engine.Target, users []en
 	for _, u := range users {
 		problem, err := e.declareUser(ctx, s, snap, target, u)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("user %q: %w", u.Username, err))
+			errs = append(errs, &engine.UserError{Username: u.Username, Err: err})
 			continue
 		}
 		if problem != "" {

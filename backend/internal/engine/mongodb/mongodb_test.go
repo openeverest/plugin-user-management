@@ -15,6 +15,7 @@ import (
 type fakeSession struct {
 	users   []dbUser
 	dropErr error
+	pingErr error
 	dropped []string
 	closed  bool
 }
@@ -25,6 +26,8 @@ func (f *fakeSession) dropUser(_ context.Context, db, user string) error {
 	f.dropped = append(f.dropped, db+"."+user)
 	return f.dropErr
 }
+
+func (f *fakeSession) ping(context.Context) error { return f.pingErr }
 
 func (f *fakeSession) close(context.Context) { f.closed = true }
 
@@ -209,5 +212,24 @@ func TestConnectionURI(t *testing.T) {
 	uri, _ = e.ConnectionURI(context.Background(), target, "app", "password")
 	if want := "mongodb://app:password@mongo-rs0.ns.svc.cluster.local:27017/?authSource=admin&tls=true"; uri != want {
 		t.Errorf("uri = %s, want %s", uri, want)
+	}
+}
+
+func TestCheckPassword(t *testing.T) {
+	for _, tc := range []struct {
+		err     error
+		want    bool
+		wantErr bool
+	}{
+		{nil, true, false},
+		{errAuthentication, false, false},
+		{errors.New("no reachable servers"), false, true},
+	} {
+		s := &fakeSession{pingErr: tc.err}
+		e, _ := newTestEngine(s, testCluster)
+		got, err := e.CheckPassword(context.Background(), target, "app", "pw")
+		if got != tc.want || (err != nil) != tc.wantErr || !s.closed {
+			t.Errorf("%v: got %v, %v, closed %v", tc.err, got, err, s.closed)
+		}
 	}
 }
