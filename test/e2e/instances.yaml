@@ -1,4 +1,4 @@
-apiVersion: core.openeverest.io/v1alpha1
+apiVersion: core.openeverest.io/v1
 kind: Instance
 metadata:
   name: mongo
@@ -13,7 +13,7 @@ spec:
         requests: {cpu: 200m, memory: 1G}
         limits: {cpu: "1", memory: 2G}
 ---
-apiVersion: core.openeverest.io/v1alpha1
+apiVersion: core.openeverest.io/v1
 kind: Instance
 metadata:
   name: pg

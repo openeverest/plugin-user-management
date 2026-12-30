@@ -9,11 +9,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-OPENEVEREST_VERSION=${OPENEVEREST_VERSION:-2.0.0-alpha.2}
+OPENEVEREST_VERSION=${OPENEVEREST_VERSION:-2.0.0-rc.1}
 CERT_MANAGER_VERSION=v1.22.0
-MONGODB_PROVIDER_VERSION=0.7.3
-POSTGRESQL_PROVIDER_VERSION=0.5.2
-SYSTEM=everest-system
+# Provider releases built on OpenEverest 2.0.0-rc.1: it installs no provider
+# built on another core. provider-cloudnative-pg has none yet.
+MONGODB_PROVIDER_VERSION=${MONGODB_PROVIDER_VERSION:-0.8.0}
+POSTGRESQL_PROVIDER_VERSION=${POSTGRESQL_PROVIDER_VERSION:-0.5.2}
+SYSTEM=openeverest-system
 NS=users-e2e
 PORT=${PORT:-18082}
 URL=http://localhost:$PORT/v1
@@ -28,11 +30,9 @@ p, users-viewer, instances, read, main/$NS/*
 p, users-manager, instances, read-connection, main/$NS/*"
 
 if [ -z "${SKIP_INSTALL:-}" ]; then
-  helm upgrade --install everest openeverest --repo https://openeverest.github.io/helm-charts/ \
+  helm upgrade --install openeverest oci://ghcr.io/openeverest/charts/openeverest \
     --version "$OPENEVEREST_VERSION" -n $SYSTEM --create-namespace --wait --timeout 10m \
-    --set telemetry=false --set upgrade.preflightChecks=false \
-    --set kube-state-metrics.enabled=false --set monitoring.replicaCount=0 \
-    --set createMonitoringResources=false --set plugins.hub.enabled=false
+    --set telemetry=false --set plugins.hub.enabled=false
   # The PostgreSQL provider's backup plugin gets its certificates from it.
   helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
     --version $CERT_MANAGER_VERSION -n cert-manager --create-namespace --wait --timeout 5m \
@@ -47,7 +47,7 @@ if [ -z "${SKIP_INSTALL:-}" ]; then
     --set image.tag="${IMAGE_TAG:-}"
 fi
 
-users=$(kubectl -n $SYSTEM get secret everest-accounts -o jsonpath='{.data.users\.yaml}' | base64 -d)
+users=$(kubectl -n $SYSTEM get secret openeverest-accounts -o jsonpath='{.data.users\.yaml}' | base64 -d)
 for user in users-manager users-viewer; do
   if ! grep -q "^$user:" <<<"$users"; then
     users+=$'\n'"$user: {passwordHash: $PASSWORD, enabled: true, capabilities: [login]}"
@@ -57,15 +57,15 @@ jq -n --arg users "$users" '{
     stringData: {"users.yaml": $users},
     metadata: {annotations: {"insecure-password/users-manager": "true", "insecure-password/users-viewer": "true"}}
   }' |
-  kubectl -n $SYSTEM patch secret everest-accounts --patch-file /dev/stdin
+  kubectl -n $SYSTEM patch secret openeverest-accounts --patch-file /dev/stdin
 jq -n --arg policy "$POLICY" '{data: {enabled: "true", "policy.csv": $policy}}' |
-  kubectl -n $SYSTEM patch configmap everest-rbac --patch-file /dev/stdin
+  kubectl -n $SYSTEM patch configmap openeverest-rbac --patch-file /dev/stdin
 
 kubectl create namespace $NS --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n $NS apply -f test/e2e/instances.yaml
 kubectl -n $NS wait instance/mongo instance/pg --for=condition=Available --timeout=12m
 
-kubectl -n $SYSTEM port-forward svc/everest "$PORT:8080" >/dev/null &
+kubectl -n $SYSTEM port-forward svc/openeverest-server "$PORT:8080" >/dev/null &
 trap 'kill $!' EXIT
 
 token() {
