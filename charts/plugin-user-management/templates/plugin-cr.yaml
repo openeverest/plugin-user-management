@@ -1,4 +1,4 @@
-apiVersion: extensions.openeverest.io/v1alpha1
+apiVersion: extensions.openeverest.io/v1
 kind: Plugin
 metadata:
   # Cluster-scoped singleton keyed by the plugin id; must not follow the release name.

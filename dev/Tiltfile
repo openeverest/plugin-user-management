@@ -47,16 +47,17 @@ openeverest_version = os.getenv('OPENEVEREST_VERSION', '')
 openeverest_helm_repo = os.getenv('OPENEVEREST_HELM_REPO') or 'https://openeverest.github.io/helm-charts/'
 
 # Namespace of the core, the plugin and the providers.
-everest_namespace = os.getenv('EVEREST_NAMESPACE') or 'everest-system'
+openeverest_namespace = os.getenv('OPENEVEREST_NAMESPACE') or 'openeverest-system'
 
 # Command that builds the ESM frontend bundle into dist/main.js.
 frontend_build_cmd = os.getenv('FRONTEND_BUILD_CMD') or '[ -d node_modules ] || npm ci; npm run build'
 
-# Optional override for the Everest API URL the backend authorizes against.
-# Empty uses the chart default (discovered).
-everest_api_url = os.getenv('EVEREST_API_URL', '')
+# Optional override for the OpenEverest API URL the backend authorizes against
+# (chart value openeverest.url). Empty uses the chart default,
+# http://openeverest-server.<OPENEVEREST_NAMESPACE>.svc:8080.
+openeverest_url = os.getenv('OPENEVEREST_URL', '')
 
-# Initial admin password for the Everest UI/API.
+# Initial admin password for the OpenEverest UI/API.
 ui_admin_password = os.getenv('UI_ADMIN_PASSWORD') or 'admin'
 
 # Database providers, all opt-in. <NAME>_VERSION empty means the latest chart.
@@ -139,9 +140,9 @@ if install_openeverest:
         'openeverest',
         'openeverest-repo/openeverest',
         release_name='everest',
-        namespace=everest_namespace,
+        namespace=openeverest_namespace,
         flags=core_flags,
-        port_forwards=[port_forward(8080, 8080, 'Everest UI/API')],
+        port_forwards=[port_forward(8080, 8080, 'OpenEverest UI/API')],
         resource_deps=['openeverest-repo'],
         labels=['openeverest'],
     )
@@ -160,7 +161,7 @@ for prefix, chart in openeverest_providers:
     helm_resource(
         chart,
         'oci://ghcr.io/openeverest/charts/{0}'.format(chart),
-        namespace=everest_namespace,
+        namespace=openeverest_namespace,
         flags=flags,
         resource_deps=core_deps,
         labels=['providers'],
@@ -178,7 +179,7 @@ if install_mssql:
             'kubectl create secret docker-registry {name} --docker-server={server} ' +
             '--docker-username="$REGISTRY_USERNAME" --docker-password="$REGISTRY_PASSWORD" ' +
             '-n {ns} --dry-run=client -o yaml | kubectl apply -f -'
-        ).format(server=registry_server, ns=everest_namespace, name=mssql_pull_secret),
+        ).format(server=registry_server, ns=openeverest_namespace, name=mssql_pull_secret),
         labels=['providers'],
     )
     mssql_flags = [
@@ -195,7 +196,7 @@ if install_mssql:
     helm_resource(
         'provider-mssql',
         'oci://{0}/solanicaio/charts/provider-mssql'.format(registry_server),
-        namespace=everest_namespace,
+        namespace=openeverest_namespace,
         flags=mssql_flags,
         resource_deps=core_deps + ['provider-mssql-registry'],
         labels=['providers'],
@@ -257,13 +258,13 @@ plugin_flags = [
     '--create-namespace',
     '--set', 'image.pullPolicy=IfNotPresent',
 ]
-if everest_api_url:
-    plugin_flags = plugin_flags + ['--set', 'everestAPIURL={0}'.format(everest_api_url)]
+if openeverest_url:
+    plugin_flags = plugin_flags + ['--set', 'openeverest.url={0}'.format(openeverest_url)]
 
 helm_resource(
     'plugin-user-management',
     chart_dir,
-    namespace=everest_namespace,
+    namespace=openeverest_namespace,
     flags=plugin_flags,
     image_deps=[plugin_image],
     image_keys=[('image.repository', 'image.tag')],

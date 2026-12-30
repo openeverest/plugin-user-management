@@ -195,11 +195,15 @@ jobs:
 
           ### Install with Helm
 
+          Install into the namespace OpenEverest runs in: \`openeverest-system\` on fresh installs, \`everest-system\` on installs migrated from v1.
+
           \`\`\`bash
           helm install plugin-user-management oci://${REGISTRY}/${OWNER}/charts/plugin-user-management \\
             --version ${VERSION} \\
-            -n everest-system
+            -n openeverest-system
           \`\`\`
+
+          To install it elsewhere, also set \`--set openeverest.namespace=<namespace OpenEverest runs in>\`.
 
           EOF
 

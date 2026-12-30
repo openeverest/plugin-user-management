@@ -57,7 +57,7 @@ func keySecret(name, kind, owner, models string) *corev1.Secret {
 
 func newEngine(objects ...runtime.Object) (*Engine, *kubefake.Clientset) {
 	instance := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "core.openeverest.io/v1alpha1",
+		"apiVersion": "core.openeverest.io/v1",
 		"kind":       "Instance",
 		"metadata":   map[string]any{"name": "qwen", "namespace": "ns", "uid": "instance-uid"},
 	}}

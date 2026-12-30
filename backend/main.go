@@ -254,8 +254,16 @@ func main() {
 		log.Fatalf("set up bucket controller: %v", err)
 	}
 
+	// Where OpenEverest is: OPENEVEREST_URL and OPENEVEREST_NAMESPACE, else
+	// its default Service in this pod's namespace (core.go).
+	core, err := locateCore(os.Getenv)
+	if err != nil {
+		log.Fatal(err)
+	}
+	everest := newEverestClient(core.URL)
+	everest.hint = core.urlHint()
 	s := &server{
-		everest: newEverestClient(everestAPIURL()),
+		everest: everest,
 		kube:    mgr.GetClient(),
 		engines: engines,
 	}
@@ -282,7 +290,7 @@ func main() {
 		log.Fatal("controller cache did not sync")
 	}
 
-	log.Printf("plugin-user-management backend listening on %s (everest API: %s)", srv.Addr, s.everest.baseURL)
+	log.Printf("plugin-user-management backend listening on %s (OpenEverest API: %s, namespace %s)", srv.Addr, core.URL, core.Namespace)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(fmt.Errorf("server error: %w", err))
 	}
