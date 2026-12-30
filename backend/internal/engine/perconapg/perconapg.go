@@ -26,7 +26,12 @@ import (
 )
 
 // ProviderName is the provider (Instance spec.providerRef.name) this engine serves.
-const ProviderName = "provider-percona-postgresql"
+const ProviderName = "percona-postgresql"
+
+// LegacyProviderName is the name the provider registered before
+// openeverest/openeverest#4189. Released providers still use it; it can be
+// dropped after GA.
+const LegacyProviderName = "provider-percona-postgresql"
 
 // Engine implements engine.Engine for the Percona Operator for PostgreSQL.
 type Engine struct {

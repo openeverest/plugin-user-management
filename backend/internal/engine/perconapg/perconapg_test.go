@@ -37,7 +37,7 @@ func pgCluster(spec map[string]any, state string) *unstructured.Unstructured {
 	}}
 }
 
-// providerSpec is spec as provider-percona-postgresql renders it.
+// providerSpec is spec as the percona-postgresql provider renders it.
 func providerSpec() map[string]any {
 	return map[string]any{
 		"proxy": map[string]any{"pgBouncer": map[string]any{"replicas": int64(1)}},

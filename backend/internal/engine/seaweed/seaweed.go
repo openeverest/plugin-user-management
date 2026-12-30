@@ -1,5 +1,5 @@
 // Package seaweed reconciles S3 users and bucket grants for
-// provider-seaweedfs through the operator's native IAM CRDs.
+// the seaweedfs provider through the operator's native IAM CRDs.
 package seaweed
 
 import (

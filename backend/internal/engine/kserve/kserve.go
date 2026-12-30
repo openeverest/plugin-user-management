@@ -1,4 +1,4 @@
-// Package kserve manages API keys for models served by provider-kserve
+// Package kserve manages API keys for models served by the kserve provider
 // through the Envoy AI Gateway. A user of a model is a consumer with its own
 // API key: the engine writes one key Secret per user in the format the
 // provider's gateway auth renderer reads, which allows the key to call the
@@ -31,21 +31,37 @@ import (
 )
 
 // ProviderName is the provider (Instance spec.providerRef.name) this engine serves.
-const ProviderName = "provider-kserve"
+const ProviderName = "kserve"
+
+// LegacyProviderName is the name the provider registered before
+// openeverest/openeverest#4189. Released providers still use it; it can be
+// dropped after GA.
+const LegacyProviderName = "provider-kserve"
 
 // RoleInvoke lets a user's key call the model.
 const RoleInvoke = "invoke"
 
 // The key Secret format provider-kserve's gateway auth renderer reads; see its
-// docs/proposals/ai-gateway-api-keys.md, section 6.1.
+// docs/proposals/ai-gateway-api-keys.md, section 6.1. The label and
+// annotation names below go under each of gatewayKeyPrefixes.
+//
+// The renamed provider (openeverest/openeverest#4189) reads them only under
+// kserve.providers.openeverest.io/, and released providers read them only
+// under openeverest.io/. The engine can't tell which one a cluster runs, so it
+// writes both sets on its key Secrets and reads either. The legacy prefix can
+// be dropped after GA.
 const (
-	keyLabel         = "openeverest.io/ai-gateway-key"
-	ownerKindLabel   = "openeverest.io/ai-gateway-key-owner-kind"
-	ownerNameLabel   = "openeverest.io/ai-gateway-key-owner-name"
-	managedByLabel   = "app.kubernetes.io/managed-by"
-	keyIDAnnotation  = "openeverest.io/ai-gateway-key-id"
-	modelsAnnotation = "openeverest.io/ai-gateway-models"
-	keyDataKey       = "api_key"
+	gatewayKeyPrefix       = "kserve.providers.openeverest.io/"
+	legacyGatewayKeyPrefix = "openeverest.io/"
+
+	keyLabel         = "ai-gateway-key"
+	ownerKindLabel   = "ai-gateway-key-owner-kind"
+	ownerNameLabel   = "ai-gateway-key-owner-name"
+	keyIDAnnotation  = "ai-gateway-key-id"
+	modelsAnnotation = "ai-gateway-models"
+
+	managedByLabel = "app.kubernetes.io/managed-by"
+	keyDataKey     = "api_key"
 
 	ownerKindInstance = "instance"
 	ownerKindUser     = "user"
@@ -72,7 +88,29 @@ var (
 	lowerBase32      = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 	// The provider's key ID format.
 	validKeyID = regexp.MustCompile(`^k_[a-z0-9]+$`)
+	// gatewayKeyPrefixes are where the key Secret format's labels and
+	// annotations go, the one the renamed provider reads first.
+	gatewayKeyPrefixes = []string{gatewayKeyPrefix, legacyGatewayKeyPrefix}
 )
+
+// setGatewayKey sets a label or annotation of the key Secret format under
+// every prefix, so every provider release reads it.
+func setGatewayKey(m map[string]string, name, value string) {
+	for _, p := range gatewayKeyPrefixes {
+		m[p+name] = value
+	}
+}
+
+// gatewayKey reads a label or annotation of the key Secret format: the
+// renamed provider's key, or the legacy one on Secrets that have only it.
+func gatewayKey(m map[string]string, name string) string {
+	for _, p := range gatewayKeyPrefixes {
+		if v, ok := m[p+name]; ok {
+			return v
+		}
+	}
+	return ""
+}
 
 var roleCatalog = []engine.Role{{
 	Name:        RoleInvoke,
@@ -84,7 +122,7 @@ func invokeGrants() []engine.RoleGrant {
 	return []engine.RoleGrant{{Role: RoleInvoke}}
 }
 
-// Engine implements engine.Engine for models served by provider-kserve.
+// Engine implements engine.Engine for models served by the kserve provider.
 type Engine struct {
 	kube kubernetes.Interface
 	dyn  dynamic.Interface
@@ -297,25 +335,33 @@ func (e *Engine) writeKeySecret(ctx context.Context, target engine.Target, owner
 	if desired.Labels == nil {
 		desired.Labels = map[string]string{}
 	}
+	setGatewayKey(desired.Labels, keyLabel, "true")
+	setGatewayKey(desired.Labels, ownerKindLabel, ownerKindUser)
+	setGatewayKey(desired.Labels, ownerNameLabel, username)
 	maps.Copy(desired.Labels, map[string]string{
-		keyLabel:       "true",
-		ownerKindLabel: ownerKindUser,
-		ownerNameLabel: username,
 		managedByLabel: managedBy,
 		instanceLabel:  target.Instance,
 	})
 	if desired.Annotations == nil {
 		desired.Annotations = map[string]string{}
 	}
-	// Kept across key rotations, so a user keeps its metrics series.
-	if !validKeyID.MatchString(desired.Annotations[keyIDAnnotation]) {
-		id, err := newKeyID()
-		if err != nil {
+	// Kept across key rotations, so a user keeps its metrics series. Both
+	// prefixes carry the same ID, so a Secret written before the renamed
+	// keys keeps its ID too.
+	id := ""
+	for _, p := range gatewayKeyPrefixes {
+		if v := desired.Annotations[p+keyIDAnnotation]; validKeyID.MatchString(v) {
+			id = v
+			break
+		}
+	}
+	if id == "" {
+		if id, err = newKeyID(); err != nil {
 			return err
 		}
-		desired.Annotations[keyIDAnnotation] = id
 	}
-	desired.Annotations[modelsAnnotation] = modelRef(target)
+	setGatewayKey(desired.Annotations, keyIDAnnotation, id)
+	setGatewayKey(desired.Annotations, modelsAnnotation, modelRef(target))
 	desired.Data = map[string][]byte{keyDataKey: []byte(key)}
 	desired.OwnerReferences = []metav1.OwnerReference{owner}
 
@@ -368,17 +414,29 @@ func (e *Engine) ListUsers(ctx context.Context, target engine.Target) ([]engine.
 	if _, err := e.resolve(ctx, target); err != nil {
 		return nil, err
 	}
-	list, err := e.kube.CoreV1().Secrets(target.Namespace).List(ctx, metav1.ListOptions{LabelSelector: keyLabel + "=true"})
-	if err != nil {
-		return nil, fmt.Errorf("list key secrets: %w", err)
+	// A key Secret may carry the renamed keys, the legacy ones or both, so
+	// list by each selector label and count every Secret once.
+	var secrets []corev1.Secret
+	seen := map[string]bool{}
+	for _, p := range gatewayKeyPrefixes {
+		list, err := e.kube.CoreV1().Secrets(target.Namespace).List(ctx, metav1.ListOptions{LabelSelector: p + keyLabel + "=true"})
+		if err != nil {
+			return nil, fmt.Errorf("list key secrets: %w", err)
+		}
+		for _, s := range list.Items {
+			if !seen[s.Name] {
+				seen[s.Name] = true
+				secrets = append(secrets, s)
+			}
+		}
 	}
 	ref := modelRef(target)
 	users := []engine.User{}
-	for _, s := range list.Items {
-		if !allowsModel(s.Annotations[modelsAnnotation], ref) {
+	for _, s := range secrets {
+		if !allowsModel(gatewayKey(s.Annotations, modelsAnnotation), ref) {
 			continue
 		}
-		kind, owner := s.Labels[ownerKindLabel], s.Labels[ownerNameLabel]
+		kind, owner := gatewayKey(s.Labels, ownerKindLabel), gatewayKey(s.Labels, ownerNameLabel)
 		switch {
 		case kind == ownerKindInstance && owner == target.Instance:
 			users = append(users, engine.User{Username: target.Instance, Roles: invokeGrants(), System: true})

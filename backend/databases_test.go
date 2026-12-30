@@ -15,7 +15,7 @@ import (
 	"github.com/openeverest/plugin-user-management/backend/internal/engine"
 )
 
-const dbProvider = "provider-cloudnative-pg"
+const dbProvider = "cloudnative-pg"
 
 // fakeDBEngine is a PostgreSQL-like engine: it manages databases and its
 // users may have no roles.

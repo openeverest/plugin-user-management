@@ -18,6 +18,8 @@ kind: Instance
 metadata:
   name: pg
 spec:
+  # The name the pinned provider release (run.sh) registers. Releases with
+  # openeverest/openeverest#4189 register cloudnative-pg.
   providerRef: {name: provider-cloudnative-pg}
   components:
     engine:

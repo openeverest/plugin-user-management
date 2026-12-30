@@ -136,6 +136,39 @@ func envOrDefault(key, fallback string) string {
 	return fallback
 }
 
+// newEngines maps every provider name (Instance spec.providerRef.name) the
+// plugin serves to its engine. A provider listed under two names gets the
+// same engine under both.
+func newEngines(kube kubernetes.Interface, dyn dynamic.Interface) map[string]engine.Engine {
+	clickHouse := clickhouse.New(kube, dyn)
+	cloudNativePG := cnpg.New(kube, dyn, extensionPolicy())
+	perconaPG := perconapg.New(kube, dyn, extensionPolicy())
+	kServe := kserve.New(kube, dyn)
+	seaweedFS := seaweed.New(kube, dyn)
+	return map[string]engine.Engine{
+		mongodb.ProviderName:         mongodb.New(kube, dyn),
+		cnpg.ProviderName:            cloudNativePG,
+		perconapg.ProviderName:       perconaPG,
+		kserve.ProviderName:          kServe,
+		mssql.ProviderName:           mssql.New(kube, dyn),
+		mariadb.ProviderName:         mariadb.New(kube, dyn),
+		pxc.ProviderName:             pxc.New(kube, dyn),
+		valkey.ProviderName:          valkey.New(kube, dyn),
+		seaweed.ProviderName:         seaweedFS,
+		clickhouse.ProviderName:      clickHouse,
+		clickhouse.ChartProviderName: clickHouse,
+		duckdb.ProviderName:          duckdb.New(kube),
+		duckdb.LegacyProviderName:    duckdb.New(kube),
+		// The names these providers registered before
+		// openeverest/openeverest#4189, which their released versions still
+		// use. They can be dropped after GA.
+		cnpg.LegacyProviderName:      cloudNativePG,
+		perconapg.LegacyProviderName: perconaPG,
+		kserve.LegacyProviderName:    kServe,
+		seaweed.LegacyProviderName:   seaweedFS,
+	}
+}
+
 // extensionPolicy is which PostgreSQL extensions users may create in
 // databases, as set in the chart's postgresql.extensions values.
 func extensionPolicy() pgext.Policy {
@@ -205,22 +238,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("kubernetes dynamic client: %v", err)
 	}
-	clickHouse := clickhouse.New(kube, dyn)
-	engines := map[string]engine.Engine{
-		mongodb.ProviderName:         mongodb.New(kube, dyn),
-		cnpg.ProviderName:            cnpg.New(kube, dyn, extensionPolicy()),
-		perconapg.ProviderName:       perconapg.New(kube, dyn, extensionPolicy()),
-		kserve.ProviderName:          kserve.New(kube, dyn),
-		mssql.ProviderName:           mssql.New(kube, dyn),
-		mariadb.ProviderName:         mariadb.New(kube, dyn),
-		pxc.ProviderName:             pxc.New(kube, dyn),
-		valkey.ProviderName:          valkey.New(kube, dyn),
-		seaweed.ProviderName:         seaweed.New(kube, dyn),
-		clickhouse.ProviderName:      clickHouse,
-		clickhouse.ChartProviderName: clickHouse,
-		duckdb.ProviderName:          duckdb.New(kube),
-		duckdb.LegacyProviderName:    duckdb.New(kube),
-	}
+	engines := newEngines(kube, dyn)
 
 	mgr, err := newManager(cfg)
 	if err != nil {

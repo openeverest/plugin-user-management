@@ -110,7 +110,7 @@ func newDBHarness(t *testing.T, objs ...client.Object) *dbHarness {
 		Build()
 	eng := &fakeDatabaseEngine{}
 	return &dbHarness{t: t, client: c, engine: eng, r: &DatabaseReconciler{Client: c, Engines: map[string]engine.Engine{
-		"provider-cloudnative-pg": fakePostgreSQLEngine{eng},
+		"cloudnative-pg": fakePostgreSQLEngine{eng},
 		"other-databases":         eng,
 		"percona-server-mongodb":  &fakeEngine{},
 	}}}
@@ -144,7 +144,7 @@ func (h *dbHarness) expectPhase(name, phase, message string) *v1alpha1.InstanceD
 }
 
 func TestDatabaseLifecycle(t *testing.T) {
-	h := newDBHarness(t, instance("provider-cloudnative-pg"),
+	h := newDBHarness(t, instance("cloudnative-pg"),
 		owner("orders-owner", "orders_owner", "mongo", v1alpha1.PhaseReady),
 		instanceDatabase("orders", "orders", "orders-owner"))
 
@@ -192,7 +192,7 @@ func TestDatabaseLifecycle(t *testing.T) {
 }
 
 func TestDatabaseWaitsForOwner(t *testing.T) {
-	h := newDBHarness(t, instance("provider-cloudnative-pg"),
+	h := newDBHarness(t, instance("cloudnative-pg"),
 		owner("not-ready", "nr", "mongo", v1alpha1.PhasePending),
 		owner("elsewhere", "el", "other-instance", v1alpha1.PhaseReady),
 		instanceDatabase("missing-owner", "a", "nobody"),
@@ -212,7 +212,7 @@ func TestDatabaseWaitsForOwner(t *testing.T) {
 }
 
 func TestDatabaseNoTakeover(t *testing.T) {
-	h := newDBHarness(t, instance("provider-cloudnative-pg"),
+	h := newDBHarness(t, instance("cloudnative-pg"),
 		owner("o", "o", "mongo", v1alpha1.PhaseReady),
 		instanceDatabase("existing", "existing", "o"),
 		instanceDatabase("system", "app", "o"),
@@ -241,7 +241,7 @@ func TestDatabaseNoTakeover(t *testing.T) {
 }
 
 func TestDatabaseEngineErrors(t *testing.T) {
-	h := newDBHarness(t, instance("provider-cloudnative-pg"),
+	h := newDBHarness(t, instance("cloudnative-pg"),
 		owner("o", "o", "mongo", v1alpha1.PhaseReady),
 		instanceDatabase("orders", "orders", "o"))
 
@@ -272,7 +272,7 @@ func TestDatabaseEngineErrors(t *testing.T) {
 func TestDatabaseNotReadyReleasesOnlyUndeclared(t *testing.T) {
 	undeclared := deletingDatabase(instanceDatabase("never", "never", "o"), v1alpha1.DeletionPolicyDelete)
 	undeclared.Status.Declared = false
-	h := newDBHarness(t, instance("provider-cloudnative-pg"),
+	h := newDBHarness(t, instance("cloudnative-pg"),
 		owner("o", "o", "mongo", v1alpha1.PhaseReady),
 		undeclared,
 		deletingDatabase(instanceDatabase("old", "old", "o"), v1alpha1.DeletionPolicyDelete))
@@ -306,7 +306,7 @@ func TestDatabaseUnsupportedProvider(t *testing.T) {
 func TestDatabaseDeletion(t *testing.T) {
 	notDeclared := deletingDatabase(instanceDatabase("never", "never", "o"), v1alpha1.DeletionPolicyDelete)
 	notDeclared.Status.Declared = false
-	h := newDBHarness(t, instance("provider-cloudnative-pg"),
+	h := newDBHarness(t, instance("cloudnative-pg"),
 		deletingDatabase(instanceDatabase("dropped", "dropped", "o"), v1alpha1.DeletionPolicyDelete),
 		deletingDatabase(instanceDatabase("kept", "kept", "o"), v1alpha1.DeletionPolicyRetain),
 		notDeclared)
@@ -352,7 +352,7 @@ func TestDatabaseInstanceGone(t *testing.T) {
 // one with the same name exists; the newer one takes over once it's gone.
 func TestDatabaseDeletionWithSameNameRecreated(t *testing.T) {
 	old := deletingDatabase(instanceDatabase("old", "orders", "o"), v1alpha1.DeletionPolicyDelete)
-	h := newDBHarness(t, instance("provider-cloudnative-pg"),
+	h := newDBHarness(t, instance("cloudnative-pg"),
 		owner("o", "o", "mongo", v1alpha1.PhaseReady),
 		old,
 		instanceDatabase("new", "orders", "o"))
@@ -378,7 +378,7 @@ func TestDatabaseDeletionWithSameNameRecreated(t *testing.T) {
 // Users granted a role on a database wait for its InstanceDatabase, on
 // engines that manage databases.
 func TestUserWaitsForDatabase(t *testing.T) {
-	inst := instance("provider-cloudnative-pg")
+	inst := instance("cloudnative-pg")
 	db := instanceDatabase("orders", "orders", "o")
 	reader := dbUser("reader", "reader", v1alpha1.RoleGrant{Role: "read", Database: "orders"})
 	monitor := dbUser("monitor", "monitor", v1alpha1.RoleGrant{Role: "pg_monitor"})
@@ -394,7 +394,7 @@ func TestUserWaitsForDatabase(t *testing.T) {
 		}).
 		Build()
 	eng := &fakeDatabaseEngine{}
-	h := &harness{t: t, client: c, r: &Reconciler{Client: c, Engines: map[string]engine.Engine{"provider-cloudnative-pg": eng}}}
+	h := &harness{t: t, client: c, r: &Reconciler{Client: c, Engines: map[string]engine.Engine{"cloudnative-pg": eng}}}
 
 	h.reconcile()
 	if u := h.get("reader"); u.Status.Phase != v1alpha1.PhasePending || !strings.Contains(u.Status.Message, `waiting for the InstanceDatabase of database "orders"`) {
@@ -431,7 +431,7 @@ func TestUserWaitsForDatabase(t *testing.T) {
 }
 
 func TestDatabaseAvailableIsSticky(t *testing.T) {
-	h := newDBHarness(t, instance("provider-cloudnative-pg"),
+	h := newDBHarness(t, instance("cloudnative-pg"),
 		owner("o", "o", "mongo", v1alpha1.PhaseReady),
 		instanceDatabase("orders", "orders", "o"))
 	h.reconcile()
@@ -452,7 +452,7 @@ func TestDatabaseOwnerOnlyNeedsToBeDeclared(t *testing.T) {
 	o := owner("o", "o", "mongo", v1alpha1.PhasePending)
 	o.Status.Declared = true
 	o.Status.Message = `waiting for the InstanceDatabase of database "orders"`
-	h := newDBHarness(t, instance("provider-cloudnative-pg"), o, instanceDatabase("orders", "orders", "o"))
+	h := newDBHarness(t, instance("cloudnative-pg"), o, instanceDatabase("orders", "orders", "o"))
 	h.reconcile()
 	if len(h.engine.syncedDBs) != 1 {
 		t.Fatalf("database not declared while its owner waits for it: %+v", h.get("orders").Status)
@@ -462,7 +462,7 @@ func TestDatabaseOwnerOnlyNeedsToBeDeclared(t *testing.T) {
 func TestDatabaseRestrictConnectPassed(t *testing.T) {
 	db := instanceDatabase("orders", "orders", "o")
 	db.Spec.Connect = v1alpha1.ConnectGranted
-	h := newDBHarness(t, instance("provider-cloudnative-pg"), owner("o", "o", "mongo", v1alpha1.PhaseReady), db)
+	h := newDBHarness(t, instance("cloudnative-pg"), owner("o", "o", "mongo", v1alpha1.PhaseReady), db)
 	h.reconcile()
 	if len(h.engine.syncedDBs) != 1 || !h.engine.syncedDBs[0].RestrictConnect {
 		t.Fatalf("synced = %+v", h.engine.syncedDBs)
@@ -478,7 +478,7 @@ func withExtensions(db *v1alpha1.InstanceDatabase, names ...string) *v1alpha1.In
 }
 
 func TestDatabaseExtensions(t *testing.T) {
-	h := newDBHarness(t, instance("provider-cloudnative-pg"),
+	h := newDBHarness(t, instance("cloudnative-pg"),
 		owner("o", "o", "mongo", v1alpha1.PhaseReady),
 		withExtensions(instanceDatabase("orders", "orders", "o"), "vector", "pg_trgm"))
 	h.reconcile()
@@ -536,7 +536,7 @@ func TestDatabaseExtensions(t *testing.T) {
 }
 
 func TestDatabaseExtensionsForbidden(t *testing.T) {
-	h := newDBHarness(t, instance("provider-cloudnative-pg"),
+	h := newDBHarness(t, instance("cloudnative-pg"),
 		owner("o", "o", "mongo", v1alpha1.PhaseReady),
 		withExtensions(instanceDatabase("orders", "orders", "o"), "file_fdw"))
 	h.engine.syncDBErr = errors.Join(engine.ErrInvalidDatabase, errors.New("extensions file_fdw can't be created"))
@@ -573,7 +573,7 @@ func TestDatabaseClaimNotInCacheYet(t *testing.T) {
 	old.UID = "old"
 	liveOld := old.DeepCopy()
 	old.Status.Declared = false
-	h := newDBHarness(t, instance("provider-cloudnative-pg"), owner("owner", "owner", "mongo", v1alpha1.PhaseReady), shop, old)
+	h := newDBHarness(t, instance("cloudnative-pg"), owner("owner", "owner", "mongo", v1alpha1.PhaseReady), shop, old)
 	h.r.Reader = fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(liveShop, liveOld).Build()
 	h.engine.dbs = []engine.Database{{Name: "shop", Owner: "owner"}, {Name: "old", Owner: "owner"}}
 	h.reconcile()

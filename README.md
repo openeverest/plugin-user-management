@@ -18,16 +18,22 @@ Supported providers:
 | Provider | Engine |
 |---|---|
 | `percona-server-mongodb` | Percona Server for MongoDB, through the operator's `spec.users` |
-| `provider-cloudnative-pg` | CloudNativePG 1.30+, through the operator's `DatabaseRole` resource |
-| `provider-percona-postgresql` | Percona Operator for PostgreSQL, through SQL as the operator's `postgres` superuser |
+| `cloudnative-pg` / `provider-cloudnative-pg` | CloudNativePG 1.30+, through the operator's `DatabaseRole` resource |
+| `percona-postgresql` / `provider-percona-postgresql` | Percona Operator for PostgreSQL, through SQL as the operator's `postgres` superuser |
 | `provider-altinity-clickhouse` (`altinity-clickhouse` chart name) | ClickHouse 24.8+, through SQL as the provider's administrative user |
-| `provider-kserve` | API keys for models on the Envoy AI Gateway, through the provider's key Secrets |
-| `provider-seaweedfs` | S3 identities, access keys and bucket-scoped IAM policies |
+| `kserve` / `provider-kserve` | API keys for models on the Envoy AI Gateway, through the provider's key Secrets |
+| `seaweedfs` / `provider-seaweedfs` | S3 identities, access keys and bucket-scoped IAM policies |
 | `mssql` | Microsoft SQL Server (Solanica MSSQL operator), through T-SQL as `sa` |
 | `mariadb` | MariaDB, through mariadb-operator `User`, `Grant` and `Database` resources |
 | `percona-xtradb-cluster` | Percona XtraDB Cluster 5.7, 8.0 and 8.4 (Percona Operator for MySQL based on PXC), through SQL as `root` |
 | `valkey` | Valkey (valkey-operator 0.9+), through the `ValkeyCluster`'s `spec.acl.users` |
 | `provider-ducklake` / `ducklake` | DuckDB endpoint grants consumed by `plugin-duckdb`; users and group names map to OpenEverest JWT subjects/groups |
+
+The CloudNativePG, Percona PostgreSQL, KServe and SeaweedFS providers drop the
+`provider-` prefix from their Provider name
+([openeverest/openeverest#4189](https://github.com/openeverest/openeverest/issues/4189)).
+The plugin serves Instances under both names, so it works with the released
+providers and the renamed ones; the old names go after GA.
 
 ### DuckDB endpoint identities
 
@@ -188,7 +194,8 @@ corresponding resource are not enumerated yet.
 
 ## InstanceDatabase
 
-Supported for `provider-cloudnative-pg`, `provider-percona-postgresql`,
+Supported for `cloudnative-pg`, `percona-postgresql` (and their old names
+`provider-cloudnative-pg` and `provider-percona-postgresql`),
 `provider-altinity-clickhouse`, `mssql`, `mariadb` and
 `percona-xtradb-cluster`.
 Manage them from the **Databases** section of the instance's **Access** tab,
@@ -665,11 +672,18 @@ format described in provider-kserve's
   characters without spaces.
 - The engine writes one key Secret per user, `<instance>-api-key-<hash>`, in
   the instance's namespace: the key under `api_key`, a key ID
-  (`openeverest.io/ai-gateway-key-id`) that is random and kept across
-  rotations, the model in `openeverest.io/ai-gateway-models`, the username in
-  the `openeverest.io/ai-gateway-key-owner-name` label, and an owner reference
-  to the Instance. The provider only accepts keys for models in the key's own
-  namespace.
+  (`kserve.providers.openeverest.io/ai-gateway-key-id`) that is random and
+  kept across rotations, the model in
+  `kserve.providers.openeverest.io/ai-gateway-models`, the username in the
+  `kserve.providers.openeverest.io/ai-gateway-key-owner-name` label, and an
+  owner reference to the Instance. The provider only accepts keys for models
+  in the key's own namespace.
+- Provider releases before the rename to `kserve`
+  ([openeverest/openeverest#4189](https://github.com/openeverest/openeverest/issues/4189))
+  read these labels and annotations under `openeverest.io/` instead, and the
+  renamed provider reads only the new ones. So the engine writes both sets,
+  with the same key ID, and lists key Secrets that carry either, reading the
+  new keys first. The `openeverest.io/` copies go after GA.
 - Reset password rotates the key; deleting the user revokes it. Either takes
   effect on the Gateway within seconds. A key Secret deleted by hand is
   recreated. A missing or unusable `passwordSecretRef` removes the key Secret,
@@ -850,7 +864,7 @@ done
 |---|---|---|
 | `postgresql.extensions.allowTrusted` | `true` | Let users create PostgreSQL's trusted extensions in databases |
 | `postgresql.extensions.allowed` | `[vector, postgis, timescaledb, age, pg_stat_statements, amcheck, pg_buffercache]` | Further extensions users may create |
-| `plugin.extensionPoints[0].providers` | `[percona-server-mongodb, provider-cloudnative-pg, provider-percona-postgresql, provider-kserve, mssql]` | Providers that get the Access tab; it has a Databases section where the engine manages databases |
+| `plugin.extensionPoints[0].providers` | every provider in the table above, under both names where it has two | Providers that get the Access tab; it has a Databases section where the engine manages databases |
 | `openeverest.url` | `""`: OpenEverest's default Service | OpenEverest API the backend authorizes against, see [Finding OpenEverest](#finding-openeverest) |
 | `openeverest.namespace` | `""`: the release's namespace | Namespace OpenEverest runs in |
 
