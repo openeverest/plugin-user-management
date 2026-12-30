@@ -24,6 +24,10 @@ test: ## Run backend and frontend tests.
 	cd backend && go test ./...
 	npm test
 
+.PHONY: test-e2e
+test-e2e: ## Test the plugin on the current cluster (see test/e2e/run.sh).
+	./test/e2e/run.sh
+
 CONTROLLER_GEN ?= $(shell go env GOPATH)/bin/controller-gen
 $(CONTROLLER_GEN):
 	go install sigs.k8s.io/controller-tools/cmd/controller-gen@v0.18.0

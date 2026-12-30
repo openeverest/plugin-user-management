@@ -50,6 +50,7 @@ export const UsersTab = ({ namespace, instanceName }: UsersTabProps) => {
     users,
     roles,
     canManage,
+    notReady,
     databaseError,
     credentialKind,
     rolesRequired,
@@ -58,6 +59,7 @@ export const UsersTab = ({ namespace, instanceName }: UsersTabProps) => {
     externalCredentialsSupported,
   } = data;
   const terms = termsFor(credentialKind);
+  const readOnlyReason = notReady ? Messages.notReady : Messages.readOnly;
   return (
     <TermsContext.Provider value={terms}>
       <Stack sx={{ gap: 2, mt: 2 }}>
@@ -68,7 +70,7 @@ export const UsersTab = ({ namespace, instanceName }: UsersTabProps) => {
               {terms.subtitle}
             </Typography>
           </Box>
-          <Tooltip title={canManage ? '' : Messages.readOnly}>
+          <Tooltip title={canManage ? '' : readOnlyReason}>
             <span>
               <Button
                 variant="contained"
@@ -81,7 +83,7 @@ export const UsersTab = ({ namespace, instanceName }: UsersTabProps) => {
             </span>
           </Tooltip>
         </Stack>
-        {!canManage && <Alert severity="info">{Messages.readOnly}</Alert>}
+        {!canManage && <Alert severity="info">{readOnlyReason}</Alert>}
         {databaseError && <Alert severity="warning">{terms.databaseError(databaseError)}</Alert>}
         {!users.some((u) => !u.system) && <Alert severity="info">{terms.noUsers}</Alert>}
         <UsersTable

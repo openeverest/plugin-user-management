@@ -2,13 +2,19 @@ package clickhouse
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+
+	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/openeverest/plugin-user-management/backend/internal/engine"
 )
 
-const managedDatabasePrefix = "Managed by OpenEverest; owner="
+const (
+	managedDatabasePrefix = "Managed by OpenEverest; owner="
+	codeSyntaxError       = 62
+)
 
 func (e *Engine) ValidateDatabase(name string) error {
 	return validateDatabase(name)
@@ -101,6 +107,12 @@ func (e *Engine) SyncDatabase(ctx context.Context, target engine.Target, want en
 	}
 	owner := quoteIdent(want.Owner)
 	database := quoteIdent(want.Name)
+	// First, as versions that can't record it must keep the old owner's access.
+	if current != nil && current.comment != comment {
+		if err := setComment(ctx, s, c, want.Name, comment); err != nil {
+			return inProgress(err, "ClickHouse can't record the database owner")
+		}
+	}
 	if err := s.exec(ctx, "GRANT"+c.onCluster()+" ALL ON "+database+".* TO "+owner+
 		" WITH GRANT OPTION"); err != nil {
 		return inProgress(err, "ClickHouse can't grant the database owner")
@@ -112,12 +124,6 @@ func (e *Engine) SyncDatabase(ctx context.Context, target engine.Target, want en
 		if err := s.exec(ctx, "REVOKE"+c.onCluster()+" ALL PRIVILEGES ON "+database+
 			".* FROM "+quoteIdent(oldOwner)); err != nil {
 			return inProgress(err, "ClickHouse can't revoke the previous database owner")
-		}
-	}
-	if current == nil || current.comment != comment {
-		if err := s.exec(ctx, "ALTER DATABASE "+database+c.onCluster()+
-			" MODIFY COMMENT "+quoteString(comment)); err != nil {
-			return inProgress(err, "ClickHouse can't record the database owner")
 		}
 	}
 	return nil
@@ -148,11 +154,21 @@ func (e *Engine) ReleaseDatabase(ctx context.Context, target engine.Target, name
 	if _, managed := databaseOwner(current.comment); !managed {
 		return nil
 	}
-	query := "ALTER DATABASE " + quoteIdent(name) + c.onCluster() + " MODIFY COMMENT ''"
 	if drop {
-		query = "DROP DATABASE IF EXISTS " + quoteIdent(name) + c.onCluster() + " SYNC"
+		err = s.exec(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(name)+c.onCluster()+" SYNC")
+	} else {
+		err = setComment(ctx, s, c, name, "")
 	}
-	return inProgress(s.exec(ctx, query), "ClickHouse can't release the database")
+	return inProgress(err, "ClickHouse can't release the database")
+}
+
+func setComment(ctx context.Context, s session, c cluster, database, comment string) error {
+	err := s.exec(ctx, "ALTER DATABASE "+quoteIdent(database)+c.onCluster()+" MODIFY COMMENT "+quoteString(comment))
+	var serverErr *clickhouse.Exception
+	if errors.As(err, &serverErr) && serverErr.Code == codeSyntaxError {
+		return errors.New("this version can't change the owner recorded in a database's comment, upgrade to 25.8 or later")
+	}
+	return err
 }
 
 func findDatabase(databases []databaseRecord, name string) *databaseRecord {

@@ -15,7 +15,12 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-const connectTimeout = 10 * time.Second
+const (
+	connectTimeout = 10 * time.Second
+	rootUser       = "root"
+	// errAccessDenied is ER_ACCESS_DENIED_ERROR: a wrong password or no such user.
+	errAccessDenied = 1045
+)
 
 var (
 	registeredTLS   = map[string]bool{}
@@ -37,16 +42,16 @@ type session interface {
 	close()
 }
 
-type dialer func(context.Context, cluster) (session, error)
+type dialer func(ctx context.Context, c cluster, user, password string) (session, error)
 
 type driverSession struct {
 	db *sql.DB
 }
 
-func dialDriver(ctx context.Context, c cluster) (session, error) {
+func dialDriver(ctx context.Context, c cluster, user, password string) (session, error) {
 	cfg := mysql.NewConfig()
-	cfg.User = "root"
-	cfg.Passwd = c.rootPassword
+	cfg.User = user
+	cfg.Passwd = password
 	cfg.Net = "tcp"
 	cfg.Addr = fmt.Sprintf("%s:%d", c.host, c.port)
 	cfg.Timeout = connectTimeout

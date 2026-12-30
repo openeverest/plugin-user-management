@@ -11,14 +11,19 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
 )
 
 const (
 	connectTimeout   = 10 * time.Second
 	codeUserNotFound = 11
+	codeAuthFailed   = 18
 )
 
-var errUserNotFound = errors.New("user not found")
+var (
+	errUserNotFound   = errors.New("user not found")
+	errAuthentication = errors.New("authentication failed")
+)
 
 // dbUser is a user as returned by usersInfo.
 type dbUser struct {
@@ -32,6 +37,8 @@ type dbUser struct {
 type session interface {
 	usersInfo(ctx context.Context) ([]dbUser, error)
 	dropUser(ctx context.Context, db, user string) error
+	// ping connects, or returns errAuthentication when the login is refused.
+	ping(ctx context.Context) error
 	close(ctx context.Context)
 }
 
@@ -90,6 +97,18 @@ func (s *driverSession) usersInfo(ctx context.Context) ([]dbUser, error) {
 
 func (s *driverSession) dropUser(ctx context.Context, db, user string) error {
 	return s.run(ctx, db, bson.D{{Key: "dropUser", Value: user}})
+}
+
+func (s *driverSession) ping(ctx context.Context) error {
+	err := s.client.Ping(ctx, nil)
+	var serverErr driver.Error
+	if errors.As(err, &serverErr) && serverErr.Code == codeAuthFailed {
+		return errAuthentication
+	}
+	if err != nil {
+		return fmt.Errorf("ping: %w", err)
+	}
+	return nil
 }
 
 func (s *driverSession) close(ctx context.Context) {

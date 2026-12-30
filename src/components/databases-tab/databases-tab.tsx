@@ -56,7 +56,8 @@ export const DatabasesTab = ({ namespace, instanceName }: DatabasesTabProps) => 
     );
   }
 
-  const { databases, canManage, connectChoice, databaseError, postgresql } = data;
+  const { databases, canManage, notReady, connectChoice, databaseError, postgresql } = data;
+  const readOnlyReason = notReady ? Messages.notReady : Messages.readOnly;
   const owners = ownerOptions(users.data?.users ?? []);
   const canCreateOwner = !!users.data?.canManage && users.data.rolesRequired === false;
   const close = () => {
@@ -101,7 +102,7 @@ export const DatabasesTab = ({ namespace, instanceName }: DatabasesTabProps) => 
             {Messages.subtitle}
           </Typography>
         </Box>
-        <Tooltip title={canManage ? '' : Messages.readOnly}>
+        <Tooltip title={canManage ? '' : readOnlyReason}>
           <span>
             <Button
               variant="contained"
@@ -114,7 +115,7 @@ export const DatabasesTab = ({ namespace, instanceName }: DatabasesTabProps) => 
           </span>
         </Tooltip>
       </Stack>
-      {!canManage && <Alert severity="info">{Messages.readOnly}</Alert>}
+      {!canManage && <Alert severity="info">{readOnlyReason}</Alert>}
       {databaseError && <Alert severity="warning">{Messages.databaseError(databaseError)}</Alert>}
       {!databases.some((d) => d.managed) && <Alert severity="info">{Messages.noDatabases}</Alert>}
       <DatabasesTable

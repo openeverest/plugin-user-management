@@ -36,6 +36,7 @@ type bucketsResponse struct {
 	Buckets     []bucketView `json:"buckets"`
 	Supported   bool         `json:"supported"`
 	CanManage   bool         `json:"canManage"`
+	NotReady    bool         `json:"notReady,omitempty"`
 	BucketError string       `json:"bucketError,omitempty"`
 }
 
@@ -149,7 +150,7 @@ func (s *server) handleListBuckets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	response := bucketsResponse{Buckets: []bucketView{}, CanManage: a.canManage}
+	response := bucketsResponse{Buckets: []bucketView{}, CanManage: a.canManage, NotReady: a.notReady}
 	eng, err := bucketEngine(a)
 	if err != nil {
 		writeJSON(w, http.StatusOK, response)
