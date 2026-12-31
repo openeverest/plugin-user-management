@@ -570,8 +570,8 @@ InstanceDatabases, in T-SQL:
 The operator's `spec.users` never revokes grants nor drops users, so the
 plugin manages users and InstanceDatabases in SQL:
 
-- Connects as `root` (key `root` of the cluster's users Secret,
-  `everest-secrets-<instance>`) through the proxy the provider deploys,
+- Connects as `root` (key `root` of the cluster's users Secret, the
+  `PerconaXtraDBCluster`'s `spec.secretsName`) through the proxy the provider deploys,
   `<instance>-haproxy` or `<instance>-proxysql`, over TLS verified against
   the CA in `<instance>-ssl` with the server name `<instance>-pxc`, which the
   operator's certificates carry. Galera replicates the account and database
@@ -867,6 +867,7 @@ done
 | `plugin.extensionPoints[0].providers` | every provider in the table above, under both names where it has two | Providers that get the Access tab; it has a Databases section where the engine manages databases |
 | `openeverest.url` | `""`: OpenEverest's default Service | OpenEverest API the backend authorizes against, see [Finding OpenEverest](#finding-openeverest) |
 | `openeverest.namespace` | `""`: the release's namespace | Namespace OpenEverest runs in |
+| `compatibility.acknowledge.coreVersion` | `""` | OpenEverest release to run the plugin on although it was not built for it, see [Compatibility](https://openeverest.io/docs/next/extend/compatibility/) |
 
 The chart's ClusterRole lets the backend manage InstanceUsers,
 InstanceDatabases and Secrets, read Instances, get/patch
@@ -987,6 +988,15 @@ dev registry has no auth or TLS; don't use it outside test clusters.
 The frontend is an ES module loaded by the OpenEverest UI and shares the host's
 React (see [vite.config.ts](vite.config.ts)). The backend embeds it and serves
 it at `/main.js`.
+
+### Moving to a new OpenEverest release
+
+`openeverest.io/contract-version` in
+[Chart.yaml](charts/plugin-user-management/Chart.yaml) is the OpenEverest
+release the plugin is built and tested against. Update it together with
+`OPENEVEREST_VERSION` in `test/e2e/run.sh`, `dev/.env.example` and
+`dev/Tiltfile`; the cluster test fails if the two differ. A patch release of
+OpenEverest keeps the stamp of its minor release.
 
 ### Releasing
 
