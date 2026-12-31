@@ -8,7 +8,7 @@ spec:
   description: {{ .Values.plugin.description | quote }}
   version: {{ .Chart.AppVersion | quote }}
   vendor: {{ .Values.plugin.vendor | quote }}
-  enabled: {{ .Values.plugin.enabled }}
+  state: {{ ternary "Enabled" "Disabled" .Values.plugin.enabled }}
   compatibleUiContractVersions: {{ .Values.plugin.compatibleUiContractVersions | quote }}
   backend:
     serviceRef:
