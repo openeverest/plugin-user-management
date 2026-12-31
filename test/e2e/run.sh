@@ -9,12 +9,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-OPENEVEREST_VERSION=${OPENEVEREST_VERSION:-2.0.0-rc.1}
-# Provider releases built on OpenEverest 2.0.0-rc.1: it installs no provider
-# built on another core. PostgreSQL runs on provider-percona-postgresql, as
-# provider-cloudnative-pg has none yet.
-MONGODB_PROVIDER_VERSION=${MONGODB_PROVIDER_VERSION:-0.8.0}
-POSTGRESQL_PROVIDER_VERSION=${POSTGRESQL_PROVIDER_VERSION:-0.10.0}
+OPENEVEREST_VERSION=${OPENEVEREST_VERSION:-2.0.0}
+# Provider releases built on OpenEverest 2.0.0: it accepts no provider built on
+# an older one.
+MONGODB_PROVIDER_VERSION=${MONGODB_PROVIDER_VERSION:-1.0.0}
+POSTGRESQL_PROVIDER_VERSION=${POSTGRESQL_PROVIDER_VERSION:-1.0.0}
 SYSTEM=openeverest-system
 NS=users-e2e
 PORT=${PORT:-18082}
