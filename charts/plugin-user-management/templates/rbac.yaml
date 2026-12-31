@@ -77,7 +77,7 @@ rules:
     resources: ["users", "grants", "databases"]
     verbs: ["get", "list", "create", "patch", "delete"]
   # Percona XtraDB Cluster: users and databases are managed in SQL as root
-  # (Secret everest-secrets-<instance>). The PerconaXtraDBCluster gives the
+  # (Secret spec.secretsName). The PerconaXtraDBCluster gives the
   # proxy, TLS Secret and readiness.
   - apiGroups: ["pxc.percona.com"]
     resources: ["perconaxtradbclusters"]

@@ -28,18 +28,25 @@ plugin:
       # their databases too where the engine manages them.
       providers:
         - percona-server-mongodb
-        - provider-cloudnative-pg
-        - provider-percona-postgresql
+        - cloudnative-pg
+        - percona-postgresql
         - provider-altinity-clickhouse
         - altinity-clickhouse
-        - provider-kserve
-        - provider-seaweedfs
+        - kserve
+        - seaweedfs
         - mssql
         - mariadb
         - percona-xtradb-cluster
         - valkey
         - ducklake
         - provider-ducklake
+        # The names these providers registered before
+        # openeverest/openeverest#4189, which their released versions still
+        # use. They can be dropped after GA.
+        - provider-cloudnative-pg
+        - provider-percona-postgresql
+        - provider-kserve
+        - provider-seaweedfs
 
 # PostgreSQL options of databases (InstanceDatabase spec.postgresql).
 postgresql:
@@ -80,6 +87,13 @@ openeverest:
   url: ""
   # Namespace OpenEverest runs in. Empty: this release's namespace.
   namespace: ""
+
+compatibility:
+  acknowledge:
+    # OpenEverest release to run this plugin on although it was not built for
+    # it. Plugin Hub sets it when you confirm installing an incompatible
+    # release.
+    coreVersion: ""
 
 controller:
   # Instances reconciled at the same time, so one instance with many users

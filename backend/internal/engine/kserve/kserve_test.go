@@ -44,15 +44,21 @@ func passwordSecret(name, value string) *corev1.Secret {
 	}
 }
 
-func keySecret(name, kind, owner, models string) *corev1.Secret {
-	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name, Namespace: "ns",
-			Labels:      map[string]string{keyLabel: "true", ownerKindLabel: kind, ownerNameLabel: owner},
-			Annotations: map[string]string{keyIDAnnotation: "k_" + owner, modelsAnnotation: models},
-		},
-		Data: map[string][]byte{keyDataKey: []byte("x")},
+// keySecret is a key Secret in the format under each of prefixes: the
+// renamed provider's, the legacy one, or both.
+func keySecret(name, kind, owner, models string, prefixes ...string) *corev1.Secret {
+	s := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", Labels: map[string]string{}, Annotations: map[string]string{}},
+		Data:       map[string][]byte{keyDataKey: []byte("x")},
 	}
+	for _, p := range prefixes {
+		s.Labels[p+keyLabel] = "true"
+		s.Labels[p+ownerKindLabel] = kind
+		s.Labels[p+ownerNameLabel] = owner
+		s.Annotations[p+keyIDAnnotation] = "k_" + strings.ReplaceAll(owner, "-", "")
+		s.Annotations[p+modelsAnnotation] = models
+	}
+	return s
 }
 
 func newEngine(objects ...runtime.Object) (*Engine, *kubefake.Clientset) {
@@ -169,18 +175,28 @@ func TestSyncUsers(t *testing.T) {
 	if string(s.Data[keyDataKey]) != validKey || len(s.Data) != 1 {
 		t.Fatalf("key secret data = %v", s.Data)
 	}
-	wantLabels := map[string]string{
-		keyLabel: "true", ownerKindLabel: ownerKindUser, ownerNameLabel: "alice",
-		managedByLabel: managedBy, instanceLabel: "qwen",
+	// Both the renamed provider's keys and the legacy ones, so every
+	// provider release reads the Secret.
+	wantLabels := map[string]string{managedByLabel: managedBy, instanceLabel: "qwen"}
+	id := s.Annotations[gatewayKeyPrefix+keyIDAnnotation]
+	if !validKeyID.MatchString(id) {
+		t.Fatalf("annotations = %v", s.Annotations)
+	}
+	for _, p := range []string{gatewayKeyPrefix, legacyGatewayKeyPrefix} {
+		wantLabels[p+keyLabel] = "true"
+		wantLabels[p+ownerKindLabel] = ownerKindUser
+		wantLabels[p+ownerNameLabel] = "alice"
+		if s.Annotations[p+keyIDAnnotation] != id || s.Annotations[p+modelsAnnotation] != "ns/qwen" {
+			t.Fatalf("annotations under %s = %v", p, s.Annotations)
+		}
 	}
 	for k, v := range wantLabels {
 		if s.Labels[k] != v {
 			t.Fatalf("label %s = %q, want %q", k, s.Labels[k], v)
 		}
 	}
-	id := s.Annotations[keyIDAnnotation]
-	if s.Annotations[modelsAnnotation] != "ns/qwen" || !validKeyID.MatchString(id) {
-		t.Fatalf("annotations = %v", s.Annotations)
+	if len(s.Labels) != len(wantLabels) || len(s.Annotations) != 4 {
+		t.Fatalf("labels = %v, annotations = %v", s.Labels, s.Annotations)
 	}
 	if len(s.OwnerReferences) != 1 || s.OwnerReferences[0].UID != "instance-uid" || s.OwnerReferences[0].Kind != "Instance" {
 		t.Fatalf("owner references = %v", s.OwnerReferences)
@@ -210,8 +226,10 @@ func TestSyncUsers(t *testing.T) {
 		if got := string(s.Data[keyDataKey]); got != rotated {
 			t.Fatalf("api_key = %q, want %q", got, rotated)
 		}
-		if s.Annotations[keyIDAnnotation] != id {
-			t.Fatalf("key id changed on rotation: %q, want %q", s.Annotations[keyIDAnnotation], id)
+		for _, p := range []string{gatewayKeyPrefix, legacyGatewayKeyPrefix} {
+			if s.Annotations[p+keyIDAnnotation] != id {
+				t.Fatalf("key id under %s changed on rotation: %q, want %q", p, s.Annotations[p+keyIDAnnotation], id)
+			}
 		}
 	})
 
@@ -250,17 +268,50 @@ func TestSyncUsers(t *testing.T) {
 	})
 }
 
+// A key Secret written before the renamed keys has only the legacy ones; it
+// gains the renamed keys with the same key ID.
+func TestSyncUsersKeepsLegacyKeyID(t *testing.T) {
+	ctx := context.Background()
+	old := keySecret(keySecretName(target, "alice"), ownerKindUser, "alice", "ns/qwen", legacyGatewayKeyPrefix)
+	old.Labels[managedByLabel] = managedBy
+	old.Labels[instanceLabel] = "qwen"
+	old.Annotations[legacyGatewayKeyPrefix+keyIDAnnotation] = "k_legacy"
+	e, kube := newEngine(gatewayConn(), passwordSecret("alice-credentials", validKey), old)
+	alice := engine.DesiredUser{
+		Username: "alice", Roles: []engine.RoleGrant{{Role: RoleInvoke}},
+		Password: engine.SecretKeyRef{Name: "alice-credentials", Key: "password"},
+	}
+	if err := e.SyncUsers(ctx, target, []engine.DesiredUser{alice}); err != nil {
+		t.Fatalf("SyncUsers: %v", err)
+	}
+	s := getSecret(t, kube, old.Name)
+	for _, p := range []string{gatewayKeyPrefix, legacyGatewayKeyPrefix} {
+		if s.Annotations[p+keyIDAnnotation] != "k_legacy" || s.Labels[p+keyLabel] != "true" || s.Labels[p+ownerNameLabel] != "alice" {
+			t.Fatalf("under %s: labels = %v, annotations = %v", p, s.Labels, s.Annotations)
+		}
+	}
+}
+
 func TestListUsersAndDrop(t *testing.T) {
 	ctx := context.Background()
-	mine := keySecret(keySecretName(target, "alice"), ownerKindUser, "alice", "ns/qwen")
+	// The plugin's own key carries both key sets and must be listed once.
+	mine := keySecret(keySecretName(target, "alice"), ownerKindUser, "alice", "ns/qwen", gatewayKeyPrefix, legacyGatewayKeyPrefix)
 	mine.Labels[managedByLabel] = managedBy
+	// A Secret with both sets is read by the renamed provider's keys.
+	stale := keySecret("moved", ownerKindUser, "dave", "ns/qwen", gatewayKeyPrefix, legacyGatewayKeyPrefix)
+	stale.Annotations[legacyGatewayKeyPrefix+modelsAnnotation] = "ns/llama"
 	e, kube := newEngine(
 		gatewayConn(),
-		keySecret("qwen-ai-gateway-key", ownerKindInstance, "qwen", "ns/qwen"),
+		// Written by the renamed provider.
+		keySecret("qwen-ai-gateway-key", ownerKindInstance, "qwen", "ns/qwen", gatewayKeyPrefix),
 		mine,
-		keySecret("handmade", "app", "batch-job", "ns/llama,ns/qwen"),
-		keySecret("other-model", ownerKindUser, "carol", "ns/llama"),
-		keySecret("no-owner", "", "", "ns/qwen"),
+		stale,
+		// Written by hand in the legacy format.
+		keySecret("handmade", "app", "batch-job", "ns/llama,ns/qwen", legacyGatewayKeyPrefix),
+		keySecret("other-model", ownerKindUser, "carol", "ns/llama", gatewayKeyPrefix),
+		keySecret("legacy-other-model", ownerKindUser, "erin", "ns/llama", legacyGatewayKeyPrefix),
+		keySecret("no-owner", "", "", "ns/qwen", legacyGatewayKeyPrefix),
+		keySecret("not-a-key", ownerKindUser, "frank", "ns/qwen"),
 	)
 
 	users, err := e.ListUsers(ctx, target)
@@ -274,8 +325,8 @@ func TestListUsersAndDrop(t *testing.T) {
 			t.Fatalf("user %q roles = %v", u.Username, u.Roles)
 		}
 	}
-	want := map[string]bool{"qwen": true, "alice": false, "batch-job": false, "no-owner": false}
-	if len(got) != len(want) {
+	want := map[string]bool{"qwen": true, "alice": false, "dave": false, "batch-job": false, "no-owner": false}
+	if len(got) != len(want) || len(users) != len(want) {
 		t.Fatalf("users = %v, want %v", got, want)
 	}
 	for name, system := range want {

@@ -10,11 +10,11 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 OPENEVEREST_VERSION=${OPENEVEREST_VERSION:-2.0.0-rc.1}
-CERT_MANAGER_VERSION=v1.22.0
 # Provider releases built on OpenEverest 2.0.0-rc.1: it installs no provider
-# built on another core. provider-cloudnative-pg has none yet.
+# built on another core. PostgreSQL runs on provider-percona-postgresql, as
+# provider-cloudnative-pg has none yet.
 MONGODB_PROVIDER_VERSION=${MONGODB_PROVIDER_VERSION:-0.8.0}
-POSTGRESQL_PROVIDER_VERSION=${POSTGRESQL_PROVIDER_VERSION:-0.5.2}
+POSTGRESQL_PROVIDER_VERSION=${POSTGRESQL_PROVIDER_VERSION:-0.10.0}
 SYSTEM=openeverest-system
 NS=users-e2e
 PORT=${PORT:-18082}
@@ -33,15 +33,11 @@ if [ -z "${SKIP_INSTALL:-}" ]; then
   helm upgrade --install openeverest oci://ghcr.io/openeverest/charts/openeverest \
     --version "$OPENEVEREST_VERSION" -n $SYSTEM --create-namespace --wait --timeout 10m \
     --set telemetry=false --set plugins.hub.enabled=false
-  # The PostgreSQL provider's backup plugin gets its certificates from it.
-  helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
-    --version $CERT_MANAGER_VERSION -n cert-manager --create-namespace --wait --timeout 5m \
-    --set crds.enabled=true
   helm upgrade --install provider-percona-server-mongodb \
     oci://ghcr.io/openeverest/charts/provider-percona-server-mongodb \
     --version $MONGODB_PROVIDER_VERSION -n $SYSTEM --wait --timeout 5m
-  helm upgrade --install provider-cloudnative-pg \
-    oci://ghcr.io/openeverest/charts/provider-cloudnative-pg \
+  helm upgrade --install provider-percona-postgresql \
+    oci://ghcr.io/openeverest/charts/provider-percona-postgresql \
     --version $POSTGRESQL_PROVIDER_VERSION -n $SYSTEM --wait --timeout 5m
   helm upgrade --install plugin-user-management charts/plugin-user-management -n $SYSTEM --wait --timeout 5m \
     --set image.tag="${IMAGE_TAG:-}"
@@ -122,8 +118,11 @@ mongo() {
 }
 # postgres <username> <password> <sql>
 postgres() {
-  kubectl -n $NS exec pg-1 -c postgres -- env PGPASSWORD="$2" PGSSLMODE=require \
-    psql -h pg-rw -U "$1" -d shop -qtAc "$3" 2>&1 |
+  local pod
+  pod=$(kubectl -n $NS get pod -o name \
+    -l postgres-operator.crunchydata.com/cluster=pg,postgres-operator.crunchydata.com/data=postgres)
+  kubectl -n $NS exec "$pod" -c database -- env PGPASSWORD="$2" PGSSLMODE=require \
+    psql -h pg-primary -U "$1" -d shop -qtAc "$3" 2>&1 |
     grep -o 'authentication failed\|permission denied\|^[a-z0-9_]*$' | head -1
 }
 
@@ -137,6 +136,14 @@ if [ -z "$MANAGER" ] || [ -z "$VIEWER" ]; then
   echo "FAIL  the test users can't log in"
   exit 1
 fi
+
+# contract <resource>: the OpenEverest release it is stamped with.
+contract() {
+  kubectl get "$1" -o jsonpath='{.metadata.annotations.openeverest\.io/contract-version}'
+}
+core=$(contract crd/plugins.extensions.openeverest.io)
+check "the plugin is stamped with this OpenEverest release" "${core:-no stamp on the Plugin CRD}" \
+  contract plugins.extensions.openeverest.io/plugin-user-management
 
 echo "# Access"
 check "someone who may manage users can" true \

@@ -75,7 +75,7 @@ func (r *clusterResolver) resolve(ctx context.Context, target engine.Target) (cl
 		c.host = serviceFQDN(obj.GetName()+primaryServiceSep, obj.GetNamespace())
 	}
 
-	secretName := "everest-secrets-" + target.Instance + rootSecretSuffix
+	secretName, passwordKey := rootPasswordRef(obj)
 	secret, err := r.kube.CoreV1().Secrets(target.Namespace).Get(ctx, secretName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return cluster{}, fmt.Errorf("%w: root password Secret %q not found", engine.ErrNotReady, secretName)
@@ -83,9 +83,9 @@ func (r *clusterResolver) resolve(ctx context.Context, target engine.Target) (cl
 	if err != nil {
 		return cluster{}, fmt.Errorf("get root password Secret %q: %w", secretName, err)
 	}
-	c.rootPassword = string(secret.Data[rootPasswordKey])
+	c.rootPassword = string(secret.Data[passwordKey])
 	if c.rootPassword == "" {
-		return cluster{}, fmt.Errorf("%w: root password Secret %q has no %q key", engine.ErrNotReady, secretName, rootPasswordKey)
+		return cluster{}, fmt.Errorf("%w: root password Secret %q has no %q key", engine.ErrNotReady, secretName, passwordKey)
 	}
 
 	c.tlsEnabled, _, _ = unstructured.NestedBool(obj.Object, "spec", "tls", "enabled")
@@ -104,6 +104,21 @@ func (r *clusterResolver) resolve(ctx context.Context, target engine.Target) (cl
 		}
 	}
 	return c, nil
+}
+
+// rootPasswordRef returns the Secret and key of the root password. The
+// provider's releases name the Secret differently, so the name comes from the
+// MariaDB resource.
+func rootPasswordRef(obj *unstructured.Unstructured) (name, key string) {
+	name, _, _ = unstructured.NestedString(obj.Object, "spec", "rootPasswordSecretKeyRef", "name")
+	if name == "" {
+		name = "everest-secrets-" + obj.GetName() + rootSecretSuffix
+	}
+	key, _, _ = unstructured.NestedString(obj.Object, "spec", "rootPasswordSecretKeyRef", "key")
+	if key == "" {
+		key = rootPasswordKey
+	}
+	return name, key
 }
 
 func nestedStringOr(obj *unstructured.Unstructured, section, field, fallback string) string {

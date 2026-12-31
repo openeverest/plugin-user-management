@@ -4,3 +4,8 @@ description: OpenEverest plugin for managing database users and their roles
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
+annotations:
+  # OpenEverest release this plugin is built and tested against. Plugin Hub
+  # checks it before installing. Move it with OPENEVEREST_VERSION in
+  # test/e2e/run.sh.
+  openeverest.io/contract-version: 2.0.0-rc.1

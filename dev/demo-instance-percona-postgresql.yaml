@@ -5,7 +5,8 @@ metadata:
   namespace: um-test
 spec:
   providerRef:
-    name: provider-percona-postgresql
+    # Releases before 0.10.0 register provider-percona-postgresql.
+    name: percona-postgresql
   components:
     engine:
       type: postgresql

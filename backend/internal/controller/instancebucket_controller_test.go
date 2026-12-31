@@ -99,7 +99,7 @@ func newBucketHarness(t *testing.T, objs ...client.Object) *bucketHarness {
 		t: t, client: c, engine: eng,
 		r: &BucketReconciler{
 			Client:  c,
-			Engines: map[string]engine.Engine{"provider-seaweedfs": eng},
+			Engines: map[string]engine.Engine{"seaweedfs": eng},
 		},
 	}
 }
@@ -136,7 +136,7 @@ func (h *bucketHarness) expectPhase(name, phase, message string) *v1alpha1.Insta
 
 func TestBucketLifecycle(t *testing.T) {
 	h := newBucketHarness(t,
-		instance("provider-seaweedfs"),
+		instance("seaweedfs"),
 		owner("uploader-owner", "uploader", "mongo", v1alpha1.PhaseReady),
 		instanceBucket("uploads", "uploads", "uploader-owner"),
 	)
@@ -157,7 +157,7 @@ func TestBucketLifecycle(t *testing.T) {
 
 func TestBucketWaitsForOwnerAndNoTakeover(t *testing.T) {
 	h := newBucketHarness(t,
-		instance("provider-seaweedfs"),
+		instance("seaweedfs"),
 		owner("pending-owner", "pending", "mongo", v1alpha1.PhasePending),
 		owner("elsewhere", "other", "other", v1alpha1.PhaseReady),
 		instanceBucket("missing", "a", "nobody"),
@@ -184,7 +184,7 @@ func TestBucketDeletePolicy(t *testing.T) {
 	bucket.Finalizers = []string{BucketFinalizer}
 	bucket.Spec.DeletionPolicy = v1alpha1.DeletionPolicyDelete
 	bucket.Status.Declared = true
-	h := newBucketHarness(t, instance("provider-seaweedfs"), bucket)
+	h := newBucketHarness(t, instance("seaweedfs"), bucket)
 	h.reconcile()
 	if want := []bucketRelease{{"uploads", true}}; !reflect.DeepEqual(h.engine.released, want) {
 		t.Fatalf("released = %+v, want %+v", h.engine.released, want)

@@ -145,9 +145,9 @@ func newHarness(t *testing.T, objs ...client.Object) *harness {
 func TestUserWaitsForManagedBucket(t *testing.T) {
 	bucket := instanceBucket("uploads", "uploads", "")
 	user := dbUser("app", "app", v1alpha1.RoleGrant{Role: "readWrite", Bucket: "uploads"})
-	h := newHarness(t, instance("provider-seaweedfs"), bucket, user)
+	h := newHarness(t, instance("seaweedfs"), bucket, user)
 	eng := &fakeBucketEngine{}
-	h.r.Engines["provider-seaweedfs"] = eng
+	h.r.Engines["seaweedfs"] = eng
 
 	h.reconcile()
 	state := h.get("app")

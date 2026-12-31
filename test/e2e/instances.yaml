@@ -18,7 +18,7 @@ kind: Instance
 metadata:
   name: pg
 spec:
-  providerRef: {name: provider-cloudnative-pg}
+  providerRef: {name: percona-postgresql}
   components:
     engine:
       type: postgresql
@@ -27,3 +27,6 @@ spec:
       resources:
         requests: {cpu: 200m, memory: 512Mi}
         limits: {cpu: "1", memory: 1Gi}
+    proxy:
+      type: pgbouncer
+      replicas: 1
