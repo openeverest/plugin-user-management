@@ -778,7 +778,7 @@ The controller enforces these rules whichever way an InstanceUser is created:
 
 ## Requirements
 
-- OpenEverest 2.0.0-rc.1 or later: the Plugin is an
+- OpenEverest 2.0.0 or later: the Plugin is an
   `extensions.openeverest.io/v1` resource, the backend reads the
   `OpenEverest-Delegated-Token` header and the UI the `--openeverest-*` design
   tokens.

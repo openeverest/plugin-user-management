@@ -42,7 +42,7 @@ install_openeverest = str2bool(os.getenv('INSTALL_OPENEVEREST', 'true'))
 # Released OpenEverest core version to install: the release this plugin is
 # built against. Empty means the latest release, pre-releases included
 # (--devel), since v2 is in pre-release.
-openeverest_version = os.getenv('OPENEVEREST_VERSION', '2.0.0-rc.1')
+openeverest_version = os.getenv('OPENEVEREST_VERSION', '2.0.0')
 
 # Helm repository that hosts the OpenEverest core chart.
 openeverest_helm_repo = os.getenv('OPENEVEREST_HELM_REPO') or 'https://openeverest.io/openeverest'
