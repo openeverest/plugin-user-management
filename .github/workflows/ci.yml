@@ -122,7 +122,7 @@ jobs:
         if: failure()
         run: |
           kubectl get pods -A
-          kubectl -n everest-system logs deploy/plugin-user-management --tail=100
+          kubectl -n openeverest-system logs deploy/plugin-user-management --tail=100
           kubectl -n users-e2e get instances,pods,instanceusers,instancedatabases,events
           kubectl -n users-e2e logs mongo-rs0-0 -c mongod --tail=20
-          kubectl -n everest-system logs deploy/provider-percona-server-mongodb-operator --tail=50
+          kubectl -n openeverest-system logs deploy/provider-percona-server-mongodb-operator --tail=50

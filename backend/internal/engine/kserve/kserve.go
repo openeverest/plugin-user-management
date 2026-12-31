@@ -68,7 +68,7 @@ const (
 )
 
 var (
-	instanceResource = schema.GroupVersionResource{Group: "core.openeverest.io", Version: "v1alpha1", Resource: "instances"}
+	instanceResource = schema.GroupVersionResource{Group: "core.openeverest.io", Version: "v1", Resource: "instances"}
 	lowerBase32      = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 	// The provider's key ID format.
 	validKeyID = regexp.MustCompile(`^k_[a-z0-9]+$`)

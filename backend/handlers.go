@@ -135,18 +135,6 @@ func conflict(message string) error {
 	return &statusError{status: http.StatusConflict, message: message}
 }
 
-// userToken returns the caller's token. X-Everest-User is the spec'd header;
-// until the host sets it, the proxy forwards the user's Authorization header.
-func userToken(r *http.Request) (string, error) {
-	if v := r.Header.Get("X-Everest-User"); v != "" {
-		return v, nil
-	}
-	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && token != "" {
-		return token, nil
-	}
-	return "", &statusError{status: http.StatusUnauthorized, message: "missing auth token"}
-}
-
 func parseInstanceRef(r *http.Request) (instanceRef, error) {
 	q := r.URL.Query()
 	ref := instanceRef{

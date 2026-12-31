@@ -71,6 +71,10 @@ dev-destroy: k3d-cluster-down ## Delete the k3d cluster and everything in it.
 DEV_TAG := dev-$(shell date +%s)
 DEV_REGISTRY_LOCAL_PORT ?= 5005
 DEV_IMAGE_TAR ?= /tmp/plugin-user-management-image.tar
+# Namespace OpenEverest runs in, and dev-deploy installs the plugin into:
+# openeverest-system on fresh installs, everest-system on installs migrated
+# from v1.
+OPENEVEREST_NAMESPACE ?= openeverest-system
 CRANE ?= $(shell go env GOPATH)/bin/crane
 
 $(CRANE):
@@ -90,5 +94,5 @@ dev-deploy: build-frontend $(CRANE) ## Build the image, push it to the dev regis
 		$(CRANE) push --insecure $(DEV_IMAGE_TAR) localhost:$(DEV_REGISTRY_LOCAL_PORT)/plugin-user-management:$(DEV_TAG)
 	# Helm installs CRDs from crds/ but never upgrades them.
 	kubectl apply --server-side --force-conflicts -f charts/plugin-user-management/crds
-	helm upgrade --install plugin-user-management charts/plugin-user-management -n everest-system \
+	helm upgrade --install plugin-user-management charts/plugin-user-management -n $(OPENEVEREST_NAMESPACE) \
 		--set image.repository=localhost:5000/plugin-user-management --set image.tag=$(DEV_TAG) --wait

@@ -5,27 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
-	"os"
-	"strings"
 	"time"
 )
 
 const everestRequestTimeout = 10 * time.Second
-
-func everestAPIURL() string {
-	if v := os.Getenv("EVEREST_API_URL"); v != "" {
-		return strings.TrimRight(v, "/")
-	}
-	// Injected by Kubernetes when the plugin runs in the same namespace as the "everest" Service.
-	host := os.Getenv("EVEREST_SERVICE_HOST")
-	port := os.Getenv("EVEREST_SERVICE_PORT")
-	if host != "" && port != "" {
-		return fmt.Sprintf("http://%s:%s", host, port)
-	}
-	return "http://everest.everest-system.svc.cluster.local:8080"
-}
 
 // statusError carries an HTTP status to return to the caller.
 type statusError struct {
@@ -46,7 +32,10 @@ type instance struct {
 
 type everestClient struct {
 	baseURL string
-	http    *http.Client
+	// hint says where baseURL came from and what to set, for errors
+	// reaching it.
+	hint string
+	http *http.Client
 }
 
 func newEverestClient(baseURL string) *everestClient {
@@ -71,13 +60,14 @@ func (c *everestClient) get(ctx context.Context, token, apiURL string) (*http.Re
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, &statusError{status: http.StatusBadGateway, message: "everest API unreachable"}
+		log.Printf("OpenEverest API request failed: %v; %s", err, c.hint)
+		return nil, &statusError{status: http.StatusBadGateway, message: "OpenEverest API unreachable"}
 	}
 	return resp, nil
 }
 
 // getInstance fetches the Instance as the calling user, which doubles as the
-// authorization check for reading its users: the Everest API enforces the
+// authorization check for reading its users: the OpenEverest API enforces the
 // user's own RBAC.
 func (c *everestClient) getInstance(ctx context.Context, token string, ref instanceRef) (*instance, error) {
 	resp, err := c.get(ctx, token, c.instanceURL(ref, ""))
@@ -92,7 +82,7 @@ func (c *everestClient) getInstance(ctx context.Context, token string, ref insta
 		return nil, &statusError{status: resp.StatusCode, message: http.StatusText(resp.StatusCode)}
 	default:
 		_, _ = io.Copy(io.Discard, resp.Body)
-		return nil, &statusError{status: http.StatusBadGateway, message: fmt.Sprintf("everest API returned %d", resp.StatusCode)}
+		return nil, &statusError{status: http.StatusBadGateway, message: fmt.Sprintf("OpenEverest API returned %d", resp.StatusCode)}
 	}
 
 	var in instance
@@ -128,12 +118,12 @@ func (c *everestClient) manageAccess(ctx context.Context, token string, ref inst
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return manageDenied, nil
 	default:
-		return manageDenied, &statusError{status: http.StatusBadGateway, message: fmt.Sprintf("everest API returned %d", status)}
+		return manageDenied, &statusError{status: http.StatusBadGateway, message: fmt.Sprintf("OpenEverest API returned %d", status)}
 	}
 }
 
 // requireSecretAccess refuses callers who can't read Secrets in the namespace.
-// The Everest API checks that before it looks for the Secret, so a missing
+// The OpenEverest API checks that before it looks for the Secret, so a missing
 // one, which may be created later, is fine.
 func (c *everestClient) requireSecretAccess(ctx context.Context, token string, ref instanceRef, name string) error {
 	status, err := c.status(ctx, token, fmt.Sprintf("%s/v1/clusters/%s/namespaces/%s/secrets/%s",
@@ -147,7 +137,7 @@ func (c *everestClient) requireSecretAccess(ctx context.Context, token string, r
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return &statusError{status: http.StatusForbidden, message: "using an existing Secret requires the read permission on secrets"}
 	default:
-		return &statusError{status: http.StatusBadGateway, message: fmt.Sprintf("everest API returned %d", status)}
+		return &statusError{status: http.StatusBadGateway, message: fmt.Sprintf("OpenEverest API returned %d", status)}
 	}
 }
 

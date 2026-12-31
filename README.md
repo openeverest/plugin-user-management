@@ -354,9 +354,9 @@ See [examples/instancedatabase.yaml](examples/instancedatabase.yaml).
 
 ```mermaid
 flowchart LR
-  UI["Access tab"] -->|user token| ES[everest-server<br/>plugin proxy]
-  ES --> API[plugin API]
-  API -->|authorize as the user| EV[Everest API]
+  UI["Access tab"] -->|user session| ES[openeverest-server<br/>plugin proxy]
+  ES -->|delegated user token| API[plugin API]
+  API -->|authorize as the user| EV[OpenEverest API]
   API -->|InstanceUser, Secret| K8S[(Kubernetes)]
   CLI[kubectl / GitOps] --> K8S
   K8S --> CTRL[plugin controller]
@@ -367,8 +367,9 @@ flowchart LR
 
 The backend is one binary with two parts:
 
-- **API** for the UI: authorizes every request against the Everest API with
-  the caller's token (see [Permissions](#permissions)), then creates, patches
+- **API** for the UI: authorizes every request against the OpenEverest API
+  with the delegated user token the plugin proxy forwards in
+  `OpenEverest-Delegated-Token` (see [Permissions](#permissions)), then creates, patches
   or deletes InstanceUsers and their Secrets. It lists users by merging the
   InstanceUsers with the users that exist in the database.
 - **Controller** (controller-runtime, leader-elected) reconciling
@@ -726,7 +727,7 @@ engine's RBAC to the chart and the provider to the tab's `providers` (in
 
 ## Permissions
 
-| Action (UI/API) | Requires (Everest RBAC) |
+| Action (UI/API) | Requires (OpenEverest RBAC) |
 |---|---|
 | See the Access tab | `use` on the plugin (`plugins`, `<cluster>/plugin-user-management`) |
 | List users | `read` on the instance |
@@ -739,6 +740,13 @@ plugin doesn't introduce a new permission. An existing Secret needs its own
 permission, because its value becomes the password of a user the caller
 controls. With `kubectl`, Kubernetes RBAC on
 `instanceusers` applies instead.
+
+The backend checks both through the OpenEverest API, as the signed-in user,
+with the delegated user token core's plugin proxy forwards. Core narrows that
+token to the Plugin's `spec.access.delegated.permissions`, `read` and
+`read-connection` on `instances`, so the plugin can never do more through the
+API than read the instance and check the connection permission, whatever the
+user may do.
 
 The controller enforces these rules whichever way an InstanceUser is created:
 
@@ -756,7 +764,10 @@ The controller enforces these rules whichever way an InstanceUser is created:
 
 ## Requirements
 
-- OpenEverest with plugin support (`plugins.extensions.openeverest.io` CRD).
+- OpenEverest 2.0.0-rc.1 or later: the Plugin is an
+  `extensions.openeverest.io/v1` resource, the backend reads the
+  `OpenEverest-Delegated-Token` header and the UI the `--openeverest-*` design
+  tokens.
 - An instance of a supported provider. The controller connects to the
   database from the plugin's namespace, so NetworkPolicies must allow that.
 
@@ -764,8 +775,34 @@ The controller enforces these rules whichever way an InstanceUser is created:
 
 ```bash
 helm install plugin-user-management charts/plugin-user-management \
-  --namespace everest-system
+  --namespace openeverest-system
 ```
+
+Install it into the namespace OpenEverest runs in: `openeverest-system` on
+fresh installs, `everest-system` on installs migrated from v1. The backend
+then finds OpenEverest with no values set (see
+[Finding OpenEverest](#finding-openeverest)).
+
+### Finding OpenEverest
+
+The backend finds OpenEverest the way the
+[OpenEverest extension contract](https://github.com/openeverest/openeverest/blob/main/api/contract/ENVIRONMENT.md#extensions-finding-core)
+says every extension does:
+
+| Value | Variable | Holds | Empty |
+|---|---|---|---|
+| `openeverest.url` | `OPENEVEREST_URL` | Base URL of the OpenEverest API server, scheme included | `http://openeverest-server.<namespace>.svc:8080`, OpenEverest's default Service |
+| `openeverest.namespace` | `OPENEVEREST_NAMESPACE` | Namespace OpenEverest runs in | the release's namespace (`POD_NAMESPACE`) |
+
+OpenEverest publishes nothing for plugins to discover: whoever installs the
+plugin says where it is, and Plugin Hub sets both values. Installed anywhere
+but OpenEverest's namespace, set `openeverest.namespace`, and
+`openeverest.url` too when OpenEverest's Service has another name or port, or
+serves TLS. The backend exits at startup with an error naming both when it
+knows no namespace, and logs where it looked when it can't reach the API. It
+never reads the variables Kubernetes injects for other Services: the chart
+turns them off (`enableServiceLinks: false`). Earlier releases' value for
+the API URL is gone: set `openeverest.url`.
 
 Helm installs the CRDs (InstanceUser, InstanceDatabase) from `crds/` but
 never upgrades or deletes them. On upgrades apply them first; Helm owns
@@ -814,7 +851,8 @@ done
 | `postgresql.extensions.allowTrusted` | `true` | Let users create PostgreSQL's trusted extensions in databases |
 | `postgresql.extensions.allowed` | `[vector, postgis, timescaledb, age, pg_stat_statements, amcheck, pg_buffercache]` | Further extensions users may create |
 | `plugin.extensionPoints[0].providers` | `[percona-server-mongodb, provider-cloudnative-pg, provider-percona-postgresql, provider-kserve, mssql]` | Providers that get the Access tab; it has a Databases section where the engine manages databases |
-| `everestAPIURL` | discovered | Everest API the backend authorizes against |
+| `openeverest.url` | `""`: OpenEverest's default Service | OpenEverest API the backend authorizes against, see [Finding OpenEverest](#finding-openeverest) |
+| `openeverest.namespace` | `""`: the release's namespace | Namespace OpenEverest runs in |
 
 The chart's ClusterRole lets the backend manage InstanceUsers,
 InstanceDatabases and Secrets, read Instances, get/patch
@@ -833,7 +871,7 @@ InstanceUsers, not DatabaseRoles.
 ## API
 
 Served under `/v1/clusters/{cluster}/plugins/plugin-user-management` by
-everest-server. Every endpoint takes `?namespace=&instance=`; `{id}` is the
+openeverest-server. Every endpoint takes `?namespace=&instance=`; `{id}` is the
 InstanceUser's, or InstanceDatabase's, name. Databases take the same
 permissions as users.
 
@@ -908,6 +946,8 @@ current kubeconfig context:
 ```bash
 make dev-registry     # throwaway in-cluster registry (dev/registry.yaml)
 make dev-deploy       # build, push to it, apply the CRDs, helm upgrade --install
+                      # into OPENEVEREST_NAMESPACE (default openeverest-system;
+                      # everest-system if OpenEverest was migrated from v1)
 kubectl create namespace um-test && kubectl apply -f dev/demo-instance.yaml
 kubectl apply -f examples/instanceuser.yaml
 # CloudNativePG, with provider-cloudnative-pg installed:
@@ -930,7 +970,7 @@ kubectl apply -f examples/instanceuser-pxc.yaml
 [crane](https://github.com/google/go-containerregistry) if it's missing. The
 dev registry has no auth or TLS; don't use it outside test clusters.
 
-The frontend is an ES module loaded by the Everest UI and shares the host's
+The frontend is an ES module loaded by the OpenEverest UI and shares the host's
 React (see [vite.config.ts](vite.config.ts)). The backend embeds it and serves
 it at `/main.js`.
 

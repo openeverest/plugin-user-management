@@ -43,7 +43,7 @@ const (
 )
 
 // InstanceGVK is the OpenEverest Instance kind.
-var InstanceGVK = schema.GroupVersionKind{Group: "core.openeverest.io", Version: "v1alpha1", Kind: "Instance"}
+var InstanceGVK = schema.GroupVersionKind{Group: "core.openeverest.io", Version: "v1", Kind: "Instance"}
 
 // CredentialsSecretName is the Secret holding a generated password.
 func CredentialsSecretName(u *v1alpha1.InstanceUser) string {
