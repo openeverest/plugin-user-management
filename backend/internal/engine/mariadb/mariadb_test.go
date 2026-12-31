@@ -315,3 +315,48 @@ func TestSyncUsersContinuesPastInvalidUser(t *testing.T) {
 		t.Errorf("applied = %v, want the valid user and its grant", applied)
 	}
 }
+
+func TestResolveReadsRootPasswordFromReferencedSecret(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ref         map[string]any
+		secret, key string
+	}{
+		"current provider": {
+			ref:    map[string]any{"name": "orders-db-credentials-root", "key": "root-password"},
+			secret: "orders-db-credentials-root", key: "root-password",
+		},
+		"custom key": {
+			ref:    map[string]any{"name": "custom", "key": "pw"},
+			secret: "custom", key: "pw",
+		},
+		"no reference": {secret: "everest-secrets-orders-db-root", key: "root-password"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := map[string]any{}
+			if tc.ref != nil {
+				spec["rootPasswordSecretKeyRef"] = tc.ref
+			}
+			obj := ready(&unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": mariadbResource.GroupVersion().String(),
+				"kind":       "MariaDB",
+				"metadata":   map[string]any{"name": testTarget.Instance, "namespace": testTarget.Namespace},
+				"spec":       spec,
+			}})
+			r := &clusterResolver{
+				kube: kubefake.NewClientset(&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: tc.secret, Namespace: testTarget.Namespace},
+					Data:       map[string][]byte{tc.key: []byte("s3cret")},
+				}),
+				dyn: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+					map[schema.GroupVersionResource]string{mariadbResource: "MariaDBList"}, obj),
+			}
+			c, err := r.resolve(context.Background(), testTarget)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.rootPassword != "s3cret" {
+				t.Fatalf("root password = %q", c.rootPassword)
+			}
+		})
+	}
+}
